@@ -23,6 +23,7 @@ import { loadFonts } from './synth.js';
 import { normalizeMask } from './crop.js';
 import { queueScanUpdate } from './sync.js';
 import { openImageFile, FileProblem } from './fileread.js';
+import { homography } from './klaf.js';
 translatePage(HE_APP);
 
 const $ = (id) => document.getElementById(id);
@@ -48,6 +49,7 @@ function show(id, push = true) {
   if (push && cur && cur.id !== id && cur.id !== 'busy') stack.push(cur.id);
   for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
   if ($('pageBar') && !['report', 'learned', 'retake', 'cert', 'compare'].includes(id)) $('pageBar').hidden = true;
+  if ($('spotBox') && !$('spotBox').hidden) closeSpot();
   $('title').textContent = TITLES[id] || '';
   $('backBtn').hidden = id === 'home';
   window.scrollTo(0, 0);
@@ -626,6 +628,8 @@ async function process(img) {
     show('home', false); return;
   }
   res.rgba = new Uint8ClampedArray(res.rgba);
+  // the full-resolution photo, for the big zoom of a marked place
+  res.src = { img, scale, w, h };
   // not good enough to check (too blurry, too dark, no klaf, far too many unclear places): say so, save nothing
   if (res.retake) { showRetake(res); return; }
   sortIssues(res.issues || [], (res.quality && res.quality.letterHeightPx) || 40);
@@ -1012,6 +1016,144 @@ function focusIssue(k) {
   centerOn(is.x / current.w, is.y / current.h);
   $('canvasWrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
+
+// ---------- big zoom of one marked place, from the full-resolution photo ----------
+/** Where a point of the report picture (straightened klaf) is in the original full-resolution photo. */
+function photoMap(res) {
+  const src = res.src;
+  if (!src || !src.img) return null;
+  const q = res.quality || {}, klaf = q.klaf || {};
+  const quad = klaf.quad || (res.w === src.w && res.h === src.h ? null : [[0, 0], [src.w, 0], [src.w, src.h], [0, src.h]]);
+  const H = quad ? homography(quad, res.w, res.h) : null;
+  const ang = ((q.angleDeg || 0) * Math.PI) / 180;
+  const rot = Math.abs(ang) > 0.002, cs = Math.cos(ang), sn = Math.sin(ang), cx = res.w / 2, cy = res.h / 2;
+  return (x, y) => {
+    // 1. the letters were turned straight after the cut-out
+    if (rot) { const dx = x - cx, dy = y - cy; x = cx + dx * cs - dy * sn; y = cy + dx * sn + dy * cs; }
+    // 2. the cut-out (perspective) back to the photo as it was sent for checking
+    if (H) { const [a, b, c, d, e, f, g, hh] = H, z = g * x + hh * y + 1; [x, y] = [(a * x + b * y + c) / z, (d * x + e * y + f) / z]; }
+    // 3. that photo was made smaller from the original
+    return [x / src.scale, y / src.scale];
+  };
+}
+const spot = { k: -1, marks: true, size: 1 };
+const SPOT_LETTERS = 8.5; // about 3 cm of a usual mezuzah klaf is this many letter heights
+function openSpot(k) {
+  if (!current || !current.issues[k]) return;
+  spot.k = k;
+  $('spotBox').hidden = false; document.body.classList.add('no-scroll');
+  drawSpot();
+}
+function closeSpot() { $('spotBox').hidden = true; document.body.classList.remove('no-scroll'); }
+function drawSpot() {
+  const res = current, is = res.issues[spot.k];
+  const n = res.issues.length;
+  $('spotTitle').textContent = `${T('Place', 'מקום')} ${spot.k + 1} ${T('of', 'מתוך')} ${n}`;
+  $('spotWhy').textContent = is.why || is.note || '';
+  $('spotMarks').textContent = spot.marks ? T('🙈 Hide the mark', '🙈 הסתר את הסימון') : T('👁 Show the mark', '👁 הצג את הסימון');
+  $('spotMarks').setAttribute('aria-pressed', spot.marks ? 'false' : 'true');
+  $('spotPrev').disabled = spot.k <= 0; $('spotNext').disabled = spot.k >= n - 1;
+  const cv = $('spotCanvas');
+  const css = cv.clientWidth || 360;
+  const S = Math.min(2048, Math.round(css * (window.devicePixelRatio || 1)));
+  if (cv.width !== S) { cv.width = S; cv.height = S; }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#ddd'; ctx.fillRect(0, 0, S, S);
+  const px = is.px ?? is.x, py = is.py ?? is.y;
+  const lh = res.letterH || (res.quality && res.quality.letterHeightPx) || 40;
+  const side = Math.max(4 * lh, SPOT_LETTERS * lh * spot.size); // report pixels shown across the box
+  const k = S / side; // canvas pixels per report pixel
+  const toC = (x, y) => [(x - px) * k + S / 2, (y - py) * k + S / 2];
+  const map = photoMap(res);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  if (map) {
+    // the full-resolution photo, straightened around this place (the perspective is almost flat in 3 cm)
+    const [ox, oy] = map(px, py), e = lh;
+    const [ax, ay] = map(px + e, py), [bx, by] = map(px, py + e);
+    const j = [(ax - ox) / e, (ay - oy) / e, (bx - ox) / e, (by - oy) / e]; // photo pixels per report pixel
+    const det = j[0] * j[3] - j[1] * j[2];
+    const m = [j[3] / det * k, -j[1] / det * k, -j[2] / det * k, j[0] / det * k]; // photo → canvas
+    ctx.setTransform(m[0], m[1], m[2], m[3], S / 2 - (m[0] * ox + m[2] * oy), S / 2 - (m[1] * ox + m[3] * oy));
+    ctx.drawImage(res.src.img, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  } else {
+    // an older check: only the saved klaf picture is left
+    if (!res.cleanCv) { res.cleanCv = document.createElement('canvas'); res.cleanCv.width = res.w; res.cleanCv.height = res.h; res.cleanCv.getContext('2d').putImageData(new ImageData(res.rgba, res.w, res.h), 0, 0); }
+    const [x0, y0] = [px - side / 2, py - side / 2];
+    ctx.drawImage(res.cleanCv, x0, y0, side, side, 0, 0, S, S);
+  }
+  $('spotScale').textContent = T(`≈ ${Math.round(3 * spot.size * 10) / 10} cm of the klaf`, `≈ ${Math.round(3 * spot.size * 10) / 10} ס״מ מהקלף`);
+  if (spot.marks) paintSpotMarks(ctx, res.issues, spot.k, toC, k, S);
+}
+/** Thin marks for the big zoom: the letter, the exact place with an arrow, and the number. */
+function paintSpotMarks(ctx, issues, sel, toC, k, S) {
+  const u = S / 360; // about one screen pixel
+  issues.forEach((is, i) => {
+    const [cx, cy] = toC(is.x, is.y), r = is.r * k;
+    if (cx < -r || cy < -r || cx > S + r || cy > S + r) return;
+    const on = i === sel;
+    const col = is.answer ? (is.answer.verdict === 'kosher' ? '#0a8f3c' : is.answer.verdict === 'mehudar' ? '#c77700' : '#e00000') : '#e00000';
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.globalAlpha = on ? 1 : 0.5;
+    const [qx, qy] = toC(is.px ?? is.x, is.py ?? is.y);
+    const exact = Math.hypot(qx - cx, qy - cy) > 1 || is.kind === 'hole' || is.kind === 'thin';
+    ctx.lineWidth = (exact ? 1.2 : 2) * u; ctx.setLineDash(exact ? [5 * u, 4 * u] : []);
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    let tx = cx + r * 0.75, ty = cy - r * 0.75;
+    if (exact) {
+      const sr = Math.max(7 * u, r * 0.22);
+      ctx.lineWidth = 2 * u; ctx.beginPath(); ctx.arc(qx, qy, sr, 0, Math.PI * 2); ctx.stroke();
+      const L = Math.max(40 * u, r * 1.2), ax = qx + L * 0.7, ay = qy - L * 0.7, ex = qx + sr * 0.75, ey = qy - sr * 0.75;
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ex, ey); ctx.stroke();
+      const hl = 9 * u, ang = Math.atan2(ey - ay, ex - ax);
+      ctx.beginPath(); ctx.moveTo(ex, ey);
+      ctx.lineTo(ex - hl * Math.cos(ang - 0.45), ey - hl * Math.sin(ang - 0.45));
+      ctx.lineTo(ex - hl * Math.cos(ang + 0.45), ey - hl * Math.sin(ang + 0.45));
+      ctx.closePath(); ctx.fill();
+      tx = ax + 2 * u; ty = ay - 2 * u;
+    }
+    ctx.font = `bold ${16 * u}px system-ui, sans-serif`;
+    ctx.lineWidth = 4 * u; ctx.strokeStyle = '#fff'; ctx.strokeText(String(i + 1), tx, ty);
+    ctx.fillText(String(i + 1), tx, ty);
+    ctx.globalAlpha = 1;
+  });
+}
+/** Which marked place was tapped on the report picture (or -1). */
+function issueAt(e) {
+  const cv = $('reportCanvas'), r = cv.getBoundingClientRect();
+  const f = current.w / r.width, x = (e.clientX - r.left) * f, y = (e.clientY - r.top) * f;
+  const tol = 22 * f; // a finger's width
+  let best = -1, bd = Infinity;
+  current.issues.forEach((is, k) => {
+    const d = Math.min(Math.hypot(x - is.x, y - is.y) - is.r, Math.hypot(x - (is.px ?? is.x), y - (is.py ?? is.y)), Math.hypot(x - (is.x + is.r * 0.9), y - (is.y - is.r * 0.9)));
+    if (d < tol && d < bd) { bd = d; best = k; }
+  });
+  return best;
+}
+$('reportCanvas').addEventListener('click', (e) => {
+  if (!current || !current.issues || !current.issues.length) return;
+  const k = issueAt(e);
+  if (k < 0) return;
+  drawReport(current, k);
+  for (const [i, li] of [...$('issueList').children].entries()) li.classList.toggle('sel', i === k);
+  openSpot(k);
+});
+$('spotClose').onclick = closeSpot;
+$('spotClose2').onclick = closeSpot;
+$('spotBox').addEventListener('click', (e) => { if (e.target === $('spotBox')) closeSpot(); });
+$('spotMarks').onclick = () => { spot.marks = !spot.marks; drawSpot(); };
+$('spotPrev').onclick = () => { if (spot.k > 0) { spot.k--; drawSpot(); } };
+$('spotNext').onclick = () => { if (spot.k < current.issues.length - 1) { spot.k++; drawSpot(); } };
+$('spotIn').onclick = () => { spot.size = Math.max(0.34, spot.size / 1.5); drawSpot(); };
+$('spotOut').onclick = () => { spot.size = Math.min(3, spot.size * 1.5); drawSpot(); };
+document.addEventListener('keydown', (e) => {
+  if ($('spotBox').hidden) return;
+  if (e.key === 'Escape') closeSpot();
+  else if (e.key === 'ArrowLeft') $('spotNext').click(); // Hebrew: the next one is to the left
+  else if (e.key === 'ArrowRight') $('spotPrev').click();
+  else if (e.key === ' ' || e.key === 'm') { e.preventDefault(); $('spotMarks').click(); }
+});
+window.addEventListener('resize', () => { if (!$('spotBox').hidden) drawSpot(); });
 
 function showRetake(res) {
   show('retake', false);

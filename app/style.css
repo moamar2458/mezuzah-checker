@@ -192,3 +192,17 @@ body.drop-on #camera { outline: 4px dashed var(--primary); outline-offset: -8px;
 .page-cell .ph { height: 160px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
 .page-bar { position: sticky; bottom: 0; z-index: 5; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap;
   background: var(--card); border-top: 2px solid var(--primary); padding: 10px 12px; margin-top: 10px; }
+
+/* big zoom of one marked place */
+.spot-box { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.75); display: flex; align-items: flex-start; justify-content: center; overflow: auto; padding: max(8px, env(safe-area-inset-top)) 8px max(12px, env(safe-area-inset-bottom)); }
+.spot-card { background: var(--card); border-radius: 12px; padding: 10px; width: 100%; max-width: min(760px, calc(100vh - 230px + 20px)); min-width: min(100%, 300px); display: flex; flex-direction: column; gap: 8px; }
+.spot-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.spot-x { font-size: 18px; font-weight: bold; padding: 10px 14px; min-height: 44px; }
+.spot-why { font-weight: bold; color: #c00; }
+.spot-canvas { width: 100%; aspect-ratio: 1; height: auto; border-radius: 8px; background: #ddd; touch-action: pinch-zoom; display: block; }
+.spot-row { display: flex; gap: 8px; align-items: center; justify-content: center; }
+.spot-row > button { flex: 1; min-height: 46px; font-size: 17px; }
+.spot-row.small-row > button { flex: 0 0 56px; font-size: 24px; }
+.spot-marks { font-size: 19px !important; }
+body.no-scroll { overflow: hidden; }
+#reportCanvas { cursor: pointer; }

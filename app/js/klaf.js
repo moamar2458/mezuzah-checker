@@ -229,7 +229,7 @@ function refineEdges(rgba, w, h, rough, fineSide) {
 }
 
 /** The perspective map from the output rectangle (ow × oh) to the quad in the picture. */
-function homography(quad, ow, oh) {
+export function homography(quad, ow, oh) {
   const src = [[0, 0], [ow, 0], [ow, oh], [0, oh]];
   const A = [], b = [];
   for (let i = 0; i < 4; i++) {

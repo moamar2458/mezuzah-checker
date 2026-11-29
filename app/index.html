@@ -141,11 +141,37 @@
       <label class="small"><input type="checkbox" id="showBoxes"> show found letters</label>
     </div>
     <div id="canvasWrap" class="canvas-wrap" dir="ltr"><canvas id="reportCanvas"></canvas></div>
+    <p class="small" data-he="גע במקום מסומן בתמונה כדי לראות אותו מוגדל וחד.">Tap a marked place on the picture to see it big and sharp.</p>
     <p class="small" id="answerHint" data-he="בכל מקום מסומן אפשר לענות <b>כשר</b> / <b>פסול</b> / <b>בעיית הידור</b> ולהסביר במילים שלך (בהקלדה או ב־🎤 דיבור). ההסבר נשמר עם התמונה של המקום, ובפעם הבאה שיימצא מקום דומה ההסבר שלך יוצג לידו.">On each marked place you can answer <b>kosher</b> / <b>not kosher</b> / <b>mehudar problem</b> and explain in your own words (typing or 🎤 voice). The explanation is saved with the picture of the place, and next time a similar place is found your explanation is shown next to it.</p>
     <ol id="issueList" class="issues"></ol>
     <p class="disclaimer">These are only places to check. The sofer decides.</p>
     <div class="row"><button id="retakeBtn">Retake photo</button><button class="primary" data-go="home">Done</button></div>
   </section>
+
+  <!-- BIG ZOOM OF ONE MARKED PLACE (opens when a mark on the report picture is tapped) -->
+  <div id="spotBox" class="spot-box" hidden role="dialog" aria-modal="true" aria-labelledby="spotTitle">
+    <div class="spot-card">
+      <div class="spot-top">
+        <b id="spotTitle"></b>
+        <button id="spotClose" class="spot-x" type="button" aria-label="Close" data-he="✕ סגור">✕ Close</button>
+      </div>
+      <div id="spotWhy" class="spot-why"></div>
+      <canvas id="spotCanvas" class="spot-canvas" width="720" height="720"></canvas>
+      <div class="spot-row">
+        <button id="spotMarks" class="primary spot-marks" type="button"></button>
+      </div>
+      <div class="spot-row small-row" dir="ltr">
+        <button id="spotOut" type="button" aria-label="Show more of the klaf">−</button>
+        <span id="spotScale" class="small" dir="rtl"></span>
+        <button id="spotIn" type="button" aria-label="Zoom in more">+</button>
+      </div>
+      <div class="spot-row">
+        <button id="spotPrev" type="button" data-he="→ המקום הקודם">← Previous place</button>
+        <button id="spotNext" type="button" data-he="המקום הבא ←">Next place →</button>
+      </div>
+      <button id="spotClose2" class="big" type="button" data-he="סגור וחזור לדוח">Close and back to the report</button>
+    </div>
+  </div>
 
   <!-- RESULT & CERTIFICATE -->
   <section id="cert" class="screen" hidden>
