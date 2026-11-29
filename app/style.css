@@ -184,3 +184,11 @@ body.drop-on #camera { outline: 4px dashed var(--primary); outline-offset: -8px;
 .level-box ul { margin: 6px 0; padding-inline-start: 20px; }
 .level-box .small, .style-box .small { color: var(--muted); }
 .style-box select { font: inherit; padding: 6px; border-radius: 8px; }
+
+/* files with many pages */
+.pages-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; margin-top: 12px; }
+.page-cell { display: flex; flex-direction: column; gap: 6px; padding: 6px; align-items: stretch; }
+.page-cell .thumb { width: 100%; height: auto; border: 1px solid var(--line); background: #fff; }
+.page-cell .ph { height: 160px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+.page-bar { position: sticky; bottom: 0; z-index: 5; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  background: var(--card); border-top: 2px solid var(--primary); padding: 10px 12px; margin-top: 10px; }

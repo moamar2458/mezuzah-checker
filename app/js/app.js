@@ -22,6 +22,7 @@ import { suggestLevel, LEVELS } from './level.js';
 import { loadFonts } from './synth.js';
 import { normalizeMask } from './crop.js';
 import { queueScanUpdate } from './sync.js';
+import { openImageFile, FileProblem } from './fileread.js';
 translatePage(HE_APP);
 
 const $ = (id) => document.getElementById(id);
@@ -46,6 +47,7 @@ function show(id, push = true) {
   if (cur && cur.id === 'camera' && id !== 'camera') stopCamera();
   if (push && cur && cur.id !== id && cur.id !== 'busy') stack.push(cur.id);
   for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
+  if ($('pageBar') && !['report', 'learned', 'retake', 'cert', 'compare'].includes(id)) $('pageBar').hidden = true;
   $('title').textContent = TITLES[id] || '';
   $('backBtn').hidden = id === 'home';
   window.scrollTo(0, 0);
@@ -426,26 +428,64 @@ for (const id of ['pickFile', 'pickFile2', 'nativeCam', 'nativeCam3']) {
   };
 }
 
-/** A saved photo, a scanned picture or a PDF (its first page; the PC program turns it into a picture). */
+/** Any picture file or PDF: one page is checked at once; a file with many pages first shows its pages. */
+let pageJob = null; // { doc, name, crop, next } – checking every page of a file, one after the other
 async function openFile(f, crop = true) {
   stopCamera();
+  if (pageJob) { try { pageJob.doc.close(); } catch { /* ignore */ } pageJob = null; }
+  show('busy', false);
+  $('busyMsg').textContent = T('Opening the file…', 'פותח את הקובץ…');
+  let doc;
+  try { doc = await openImageFile(f); } catch (err) { fileProblem(f, err); return; }
+  if (doc.pages > 1) { showPages(doc, f.name || '', crop); return; }
+  checkPage(doc, 0, crop, f);
+}
+async function checkPage(doc, i, crop, f = null) {
+  show('busy', false);
+  $('busyMsg').textContent = doc.pages > 1 ? T(`Opening page ${i + 1} of ${doc.pages}…`, `פותח עמוד ${i + 1} מתוך ${doc.pages}…`) : T('Opening the file…', 'פותח את הקובץ…');
   let img;
-  try {
-    if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) {
-      const s = await getSettings();
-      if (!s.code || !s.pdf) { alert(T('PDF files are opened by the PC program. Connect to the PC (Library & AI → PC sync), or save the page as a JPG or PNG picture.', 'קבצי PDF נפתחים בעזרת תוכנת המחשב. התחבר למחשב (ספרייה ובינה ← סנכרון עם המחשב), או שמור את הדף כתמונת JPG או PNG.')); startCapture(state.mode, true); return; }
-      show('busy', false);
-      $('busyMsg').textContent = T('Opening the PDF (first page)…', 'פותח את קובץ ה-PDF (עמוד ראשון)…');
-      const res = await pcRequest('/api/pdf', { method: 'POST', body: f, headers: { 'Content-Type': 'application/pdf' }, timeout: 180000 });
-      img = await createImageBitmap(await res.blob());
-    } else {
-      img = await createImageBitmap(f, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(f));
-    }
-  } catch (err) {
-    alert(T('This file could not be opened. Use a JPG, PNG or PDF file.\n', 'לא ניתן לפתוח את הקובץ. השתמש בקובץ JPG, PNG או PDF.\n') + (err && err.message ? err.message : ''));
-    startCapture(state.mode, true); return;
-  }
+  try { img = await doc.page(i); } catch (err) { fileProblem(f || { name: pageJob ? pageJob.name : '' }, err); return; }
   process(crop ? cropToKlaf(img) : img);
+}
+function fileProblem(f, err) {
+  const why = err instanceof FileProblem ? err.message
+    : T('The file could not be opened (it may be damaged, or too big for this device).', 'לא ניתן לפתוח את הקובץ (ייתכן שהוא פגום, או גדול מדי למכשיר הזה).');
+  alert(`${T('Cannot open', 'לא ניתן לפתוח את')} "${(f && f.name) || T('the file', 'הקובץ')}":\n${why}`);
+  startCapture(state.mode, true);
+}
+
+// ---------- a file with many pages (PDF, TIFF): choose a page, or check every page ----------
+async function showPages(doc, name, crop) {
+  show('pages', false);
+  $('title').textContent = T('Choose a page', 'בחר עמוד');
+  $('pagesInfo').textContent = T(`"${name}" has ${doc.pages} pages. Choose the page with the mezuzah, or check every page one after the other.`, `בקובץ "${name}" יש ${doc.pages} עמודים. בחר את העמוד עם המזוזה, או בדוק את כל העמודים אחד אחרי השני.`);
+  $('pagesAll').textContent = T(`Check all ${doc.pages} pages`, `בדוק את כל ${doc.pages} העמודים`);
+  $('pagesAll').onclick = () => { pageJob = { doc, name, crop, next: 1 }; checkPage(doc, 0, crop); };
+  const grid = $('pagesGrid'); grid.innerHTML = '';
+  const cells = [];
+  for (let i = 0; i < doc.pages; i++) {
+    const cell = document.createElement('button'); cell.type = 'button'; cell.className = 'page-cell';
+    cell.innerHTML = `<div class="ph">…</div><span></span>`;
+    cell.querySelector('span').textContent = T(`Check page ${i + 1}`, `בדוק עמוד ${i + 1}`);
+    cell.onclick = () => { pageJob = null; checkPage(doc, i, crop); };
+    grid.appendChild(cell); cells.push(cell);
+  }
+  // small pictures of the pages, one after the other (so a long file does not freeze the phone)
+  for (let i = 0; i < Math.min(doc.pages, 60); i++) {
+    if ($('pages').hidden) break;
+    try { const c = await doc.thumb(i, 260); c.className = 'thumb'; cells[i].querySelector('.ph').replaceWith(c); } catch { cells[i].querySelector('.ph').textContent = '?'; }
+  }
+}
+/** While checking every page: a button to the next page under each result. */
+function updatePageBar() {
+  const bar = $('pageBar');
+  if (!pageJob) { bar.hidden = true; return; }
+  const { doc, next } = pageJob;
+  if (next >= doc.pages) { bar.hidden = false; bar.querySelector('span').textContent = T(`That was the last page (${doc.pages} of ${doc.pages}).`, `זה היה העמוד האחרון (${doc.pages} מתוך ${doc.pages}).`); bar.querySelector('button').hidden = true; return; }
+  bar.hidden = false; bar.querySelector('button').hidden = false;
+  bar.querySelector('span').textContent = T(`Page ${next} of ${doc.pages} checked.`, `נבדק עמוד ${next} מתוך ${doc.pages}.`);
+  bar.querySelector('button').textContent = T(`Next page (${next + 1}) ›`, `לעמוד הבא (${next + 1}) ›`);
+  bar.querySelector('button').onclick = () => { const i = pageJob.next++; checkPage(doc, i, pageJob.crop); };
 }
 
 /**
@@ -793,7 +833,7 @@ function showReport(res, learned) {
   if (cmp) $('cmpBtn').textContent = cmp.result.ok
     ? `🔍 ${T('Before / after', 'לפני / אחרי')}: ${cmp.result.changes.length ? T(`${cmp.result.changes.length} letter${cmp.result.changes.length > 1 ? 's' : ''} changed`, `${cmp.result.changes.length} אותיות השתנו`) : T('no clear change', 'אין שינוי ברור')} ${T('since', 'מאז')} ${dateStr(cmp.prev.date)}`
     : `🔍 ${T('Before / after', 'לפני / אחרי')} (${dateStr(cmp.prev.date)})`;
-  if (!res.ok) { $('summary').innerHTML = ''; $('issueList').innerHTML = ''; setZoom(1); return; }
+  if (!res.ok) { $('summary').innerHTML = ''; $('issueList').innerHTML = ''; setZoom(1); updatePageBar(); return; }
   const s = res.stats;
   const cell = (n, label, bad) => `<div class="${bad && n ? 'bad' : ''}"><b>${n}</b>${label}</div>`;
   $('summary').innerHTML = [
@@ -802,6 +842,7 @@ function showReport(res, learned) {
   ].join('') + `<div><b>${learned.sure}</b>${T(`learned (+${learned.unsure} to review)`, `נלמדו · ${learned.unsure} לבדיקה`)}</div>`;
   showStyleBox(); showLevelBox(); fillIssueList();
   setZoom(1);
+  updatePageBar();
 }
 
 // ---------- the suggested level (only a suggestion: the sofer decides) ----------
@@ -974,6 +1015,7 @@ function focusIssue(k) {
 
 function showRetake(res) {
   show('retake', false);
+  updatePageBar();
   stack.length = 0; stack.push('home');
   const w = (res.quality && res.quality.warnings && res.quality.warnings[0]) || {};
   $('retakeMsg').textContent = `📷 ${w.note || T('Please take the photo again.', 'נא לצלם שוב.')}`;
@@ -984,6 +1026,7 @@ $('retakeGo').onclick = () => startCapture(state.mode, true);
 
 function showLearned(res, learned) {
   show('learned', false);
+  updatePageBar();
   stack.length = 0; stack.push('home');
   const q = (res.quality && res.quality.warnings) || [];
   $('learnSummary').innerHTML = (res.ok

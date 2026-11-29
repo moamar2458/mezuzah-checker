@@ -84,8 +84,11 @@ It has everything the phone has (customers, review, marking places, certificate�
   Lay the klaf on the glass; the white around it is cut away by itself. 600 dpi is a good start.
   If no scanner is found: `scanimage -L` in a terminal shows what Ubuntu sees.
   The phone can use the PC's scanner too, when it is synced with the owner's pairing code.
-* **Saved file** – 🖼, or drag the file onto the camera screen. JPG, PNG, WEBP, BMP, or PDF (the first page; opened by the PC program with `pdftoppm`).
-  TIFF and HEIC files cannot be opened by the browser – save them as JPG or PNG.
+* **Saved file** – 🖼, or drag the file onto the camera screen. JPG/JPEG, PNG, HEIC/HEIF (iPhone), WEBP, TIFF, BMP, GIF and PDF,
+  on the iPhone and on the PC, also offline. A PDF or TIFF with several pages shows its pages: check one page, or all pages one after the other
+  ("Next page" under each result). Pages are kept at full resolution (PDF pages are drawn at up to 600 dpi, as big as the device allows).
+  A file that cannot be opened gives a clear message (damaged, locked PDF, unknown type, too big).
+  The readers are in `app/vendor/`: pdf.js 4.10.38 (Apache-2.0), UTIF2 4.1.0 + pako 1.0.11 (MIT), libheif-js 1.19.8 (LGPL).
 
 ## Klaf frame, cut-out and "take it again"
 
@@ -205,6 +208,8 @@ pc/server.js          PC program           app/pc.html         PC screen
 app/js/klaf.js        finding the klaf in a photo and cutting it out straight
 app/js/styles.js      the four ktav styles: guessing, letter shapes per style
 app/js/level.js       the suggested level (kosher / mehudar / needs checking)
+app/js/fileread.js    opening any picture file or PDF (pages, full resolution)
+app/vendor/           PDF, TIFF and HEIC readers (with their licences)
 app/js/sync.js        phone ↔ PC sync      data/               everything the PC stores
 app/index.html        phone app            app/js/segment.js   lines, letters, words
 app/train.html        AI trainer           app/js/align.js     match letters to the text

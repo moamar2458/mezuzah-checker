@@ -90,7 +90,7 @@
     <div class="cam-buttons">
       <button id="torchBtn" class="round" aria-label="Light">💡</button>
       <button id="shootBtn" class="shoot" aria-label="Take photo"></button>
-      <label class="round" aria-label="Choose photo" title="Choose photo">🖼<input id="pickFile" type="file" accept="image/*,application/pdf,.pdf" hidden></label>
+      <label class="round" aria-label="Choose photo" title="Choose photo">🖼<input id="pickFile" type="file" accept="image/*,application/pdf,.pdf,.heic,.heif,.tif,.tiff,.bmp,.gif,.webp" hidden></label>
       <button id="scanBtn" class="round" hidden aria-label="Scanner" title="Scanner">🖨</button>
       <label id="phoneCamBtn" class="round" hidden aria-label="Phone camera (full quality)" title="Phone camera (full quality)">📸<input id="nativeCam3" type="file" accept="image/*" capture="environment" hidden></label>
       <button id="autoBtn" class="round auto-btn on" aria-label="Automatic photo" title="Automatic photo">A</button>
@@ -99,7 +99,7 @@
       <span id="noCamMsg">The live camera is not available here (it needs the app to be installed or opened from https).
       You can still use the phone's own camera:</span>
       <label class="big primary file-btn">📷 Take photo<input id="nativeCam" type="file" accept="image/*" capture="environment" hidden></label>
-      <label class="big file-btn">🖼 Choose a photo<input id="pickFile2" type="file" accept="image/*,application/pdf,.pdf" hidden></label>
+      <label class="big file-btn">🖼 Choose a photo<input id="pickFile2" type="file" accept="image/*,application/pdf,.pdf,.heic,.heif,.tif,.tiff,.bmp,.gif,.webp" hidden></label>
       <button id="scanBtn2" class="big" hidden data-he="🖨 סריקה מהסורק">🖨 Scan with the scanner</button>
       <p class="small">Tips: good even light, no flash glare, klaf flat, phone straight above, whole klaf in the picture.</p>
     </div>
@@ -109,6 +109,13 @@
   <section id="busy" class="screen" hidden>
     <div class="spinner"></div>
     <p id="busyMsg">Finding the letters…</p>
+  </section>
+
+  <!-- PAGES: a file with many pages -->
+  <section id="pages" class="screen" hidden>
+    <p id="pagesInfo" class="small"></p>
+    <button id="pagesAll" class="big primary"></button>
+    <div id="pagesGrid" class="pages-grid"></div>
   </section>
 
   <!-- RETAKE: the photo is not good enough to check -->
@@ -270,6 +277,7 @@
     <div id="scanMsg" class="small"></div>
   </div>
 </div>
+<div id="pageBar" class="page-bar" hidden><span></span> <button class="primary" type="button"></button></div>
 <canvas id="work" hidden></canvas>
 <script type="module" src="js/app.js"></script>
 </body>
