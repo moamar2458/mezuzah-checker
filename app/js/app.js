@@ -57,6 +57,7 @@ function show(id, push = true) {
   if (enter) enter();
 }
 $('backBtn').onclick = () => show(stack.pop() || 'home', false);
+$('appVer').textContent = `${T('Version', 'גרסה')} ${self.APP_VERSION || ''}`;
 document.addEventListener('click', (e) => {
   const go = e.target.closest('[data-go]');
   if (go) { e.preventDefault(); if (go.dataset.go === 'home') stack.length = 0; show(go.dataset.go, go.dataset.go !== 'home'); }

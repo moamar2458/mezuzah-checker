@@ -1,7 +1,8 @@
 // Offline support: after the first visit, every file of the app is kept on the phone.
-const VERSION = 'v15';
+importScripts('js/version.js');
+const VERSION = 'v' + self.APP_VERSION;
 const FILES = [
-  './', 'index.html', 'train.html', 'pc.html', 'style.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png',
+  './', 'index.html', 'js/version.js', 'train.html', 'pc.html', 'style.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png',
   'fonts/StamAshkenazCLM.ttf', 'fonts/StamSefaradCLM.ttf',
   'js/app.js', 'js/align.js', 'js/camera.js', 'js/crop.js', 'js/db.js', 'js/imageproc.js', 'js/library.js',
   'js/nn.js', 'js/pipeline.js', 'js/problems.js', 'js/reference.js', 'js/segment.js', 'js/synth.js',

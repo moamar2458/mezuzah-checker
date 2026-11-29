@@ -206,3 +206,4 @@ body.drop-on #camera { outline: 4px dashed var(--primary); outline-offset: -8px;
 .spot-marks { font-size: 19px !important; }
 body.no-scroll { overflow: hidden; }
 #reportCanvas { cursor: pointer; }
+.app-ver { text-align: center; font-size: 12px; opacity: .6; margin: 16px 0 4px; }
