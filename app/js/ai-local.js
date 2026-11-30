@@ -115,6 +115,23 @@ export async function aiStatus(force = false) {
 export async function getRules() { return (await db.get('aiRules')) || []; }
 async function setRules(r) { await db.set('aiRules', r.slice(-500)); }
 export async function deleteRule(id) { await setRules((await getRules()).filter((r) => r.id !== id)); }
+/** The sofer fixed a rule by hand (its words, its answer, its letters). */
+export async function updateRule(id, patch) {
+  const rules = await getRules(); const r = rules.find((x) => x.id === id); if (!r) return null;
+  Object.assign(r, patch, { edited: Date.now() }); await setRules(rules); return r;
+}
+/** Undo of an explanation: it is not learned any more (taken off the waiting line, and its rule deleted). */
+export async function forgetKey(key) {
+  if (!key) return;
+  await db.set('aiQueue', ((await db.get('aiQueue')) || []).filter((x) => x.key !== key));
+  await setRules((await getRules()).filter((r) => r.key !== key));
+}
+/** Put rules back (restore from a backup): the ones with the same id are replaced. */
+export async function mergeRules(list) {
+  const by = new Map((await getRules()).map((r) => [r.id, r]));
+  for (const r of list || []) if (r && r.id && r.rule) by.set(r.id, r);
+  await setRules([...by.values()].sort((a, b) => (a.date || 0) - (b.date || 0)));
+}
 export async function pendingCount() { return ((await db.get('aiQueue')) || []).length; }
 
 const KINDS = ['missing', 'extra', 'touch', 'bridge', 'broken', 'pieces', 'hole', 'thin', 'closed', 'leg', 'wrong', 'shape', 'space', 'style', 'retouch', 'taught'];

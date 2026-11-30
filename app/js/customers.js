@@ -31,7 +31,7 @@ export function dueState(item, now = Date.now()) {
 }
 
 export async function saveCustomer(c) {
-  const rec = { uid: c.uid || uid(), name: (c.name || '').trim(), phone: (c.phone || '').trim(), address: (c.address || '').trim(), notes: c.notes || '', created: c.created || Date.now(), updated: Date.now(), deleted: !!c.deleted };
+  const rec = { uid: c.uid || uid(), name: (c.name || '').trim(), phone: (c.phone || '').trim(), address: (c.address || '').trim(), email: (c.email || '').trim(), notes: c.notes || '', created: c.created || Date.now(), updated: Date.now(), deleted: !!c.deleted };
   await db.put('customers', rec);
   return rec;
 }
@@ -41,6 +41,10 @@ export async function saveItem(it) {
     uid: it.uid || uid(), customerUid: it.customerUid, name: (it.name || '').trim(), kind: it.kind || 'mezuzah',
     months: Number(it.months) || DEFAULT_MONTHS, lastCheck: it.lastCheck || null, lastScanUid: it.lastScanUid || null,
     notes: it.notes || '', created: it.created || Date.now(), updated: Date.now(), deleted: !!it.deleted,
+    // which door / room it is from, and a mark to tell it apart (optional, see Settings)
+    room: (it.room || '').trim(), mark: (it.mark || '').trim(),
+    // the job: the mezuzah is with the sofer now → checked → ready to return → returned
+    job: it.job || null,
   };
   await db.put('items', rec);
   return rec;

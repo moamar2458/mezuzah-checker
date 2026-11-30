@@ -9,11 +9,14 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="style.css">
+  <script src="js/theme.js"></script>
 </head>
 <body>
 <header>
   <button id="backBtn" class="icon-btn" hidden aria-label="Back">‹</button>
   <h1 id="title">Mezuzah Checker</h1>
+  <button id="undoBtn" class="hdr-btn" type="button" hidden data-he="↶" title="ביטול (Ctrl+Z)" aria-label="Undo">↶</button>
+  <button id="redoBtn" class="hdr-btn" type="button" hidden data-he="↷" title="חזרה על הפעולה (Ctrl+Y)" aria-label="Redo">↷</button>
   <button id="helpBtn" class="help-btn" type="button" aria-label="Help" title="Help" data-he="?">?</button>
 </header>
 
@@ -23,7 +26,15 @@
     <a id="pcLink" class="button pc-link" href="pc.html" hidden data-he="🖥 בודק מזוזות – מחשב (כל הבדיקות, לקוחות, אימון)">🖥 Mezuzah Checker – PC (all checks, customers, training)</a>
     <div id="refWarn" class="note warn" hidden>Please confirm the reference text before the first check. <button class="link" data-go="reference">Open reference text</button></div>
     <div id="dueBanner" class="note warn" hidden></div>
-    <button class="big primary" id="checkBtn">📷 Check a mezuzah</button>
+    <div id="resumeBox" class="note warn resume" hidden></div>
+    <div id="jobBanner" class="note warn" hidden></div>
+    <div id="backupNote" class="note warn" hidden></div>
+    <div class="check-row">
+      <button class="big primary" id="checkBtn">📷 Check a mezuzah</button>
+      <button class="big" id="spotFixBtn" data-he="🎯 בדיקת מזוזה נקודתית">🎯 Spot check after a fix</button>
+    </div>
+    <button class="big" id="lightBtn" data-he="🔦 בדיקה מול האור (חורים וסדקים)">🔦 Light-through check (holes and cracks)</button>
+    <button class="big" data-go="jobs" data-he="📋 עבודות – מזוזות שאצלי <span id=&quot;jobCount&quot; class=&quot;badge&quot; hidden>0</span>">📋 Jobs – mezuzot with me <span id="jobCount" class="badge" hidden>0</span></button>
     <button class="big" data-go="customers">👥 Customers &amp; reminders <span id="dueCount" class="badge" hidden>0</span></button>
     <button class="big" id="learnBtn">🧠 Learn from a mezuzah</button>
     <button class="big" data-go="review">📝 Review unsure letters <span id="reviewCount" class="badge">0</span></button>
@@ -51,6 +62,11 @@
       <ul id="itemPick" class="pick-list"></ul>
       <div class="row"><input id="newItemName" class="grow" placeholder="New: e.g. Front door, Kitchen, Bedroom" autocomplete="off"><button id="newItemBtn">Add</button></div>
     </div>
+    <div id="roomBox" class="room-box" hidden>
+      <b data-he="מאיזו דלת / חדר?">Which door / room?</b>
+      <div id="roomChips" class="chips"></div>
+      <input id="roomMark" placeholder="סימן זיהוי (לא חובה), למשל: בית מזוזה כסוף" autocomplete="off">
+    </div>
     <button id="whoGo" class="big primary" hidden>📷 Take the photo</button>
     <button id="whoSkip" class="link small">Check without a customer</button>
   </section>
@@ -69,6 +85,7 @@
     <label class="field">Name <input id="cName" autocomplete="off"></label>
     <label class="field">Phone <input id="cPhone" type="tel" autocomplete="off"></label>
     <label class="field">Address <input id="cAddress" autocomplete="off"></label>
+    <label class="field"><span data-he="אימייל">Email</span> <input id="cEmail" type="email" dir="ltr" autocomplete="off"></label>
     <label class="field">Notes <input id="cNotes" autocomplete="off"></label>
     <div class="row"><button id="cSave" class="primary">Save</button><button id="cDelete" class="danger">Delete customer</button></div>
     <h2>Mezuzot</h2>
@@ -116,6 +133,86 @@
     <p id="busyMsg">Finding the letters…</p>
   </section>
 
+  <!-- FRAME: the photo before the check – move the green frame to the klaf -->
+  <section id="frame" class="screen" hidden>
+    <p class="small" data-he="כך האפליקציה מצאה את הקלף. אם המסגרת הירוקה לא במקום, גרור את ארבע הפינות העגולות אל פינות הקלף, ואז לחץ &quot;המשך&quot;.">This is where the app found the klaf. If the green frame is wrong, drag the four round corners to the corners of the klaf, then press "Continue".</p>
+    <div id="frameWrap" class="frame-wrap" dir="ltr"><canvas id="frameCanvas"></canvas></div>
+    <div id="frameParts" class="note warn" hidden></div>
+    <div class="row"><button id="frameGo" class="primary big" type="button" data-he="✓ המשך לבדיקה">✓ Continue</button></div>
+    <div class="row wrap"><button id="frameReset" type="button" data-he="↺ המסגרת שנמצאה">↺ Found frame</button><button id="frameWhole" type="button" data-he="⛶ כל התמונה">⛶ Whole photo</button><button id="frameRetake" type="button" data-he="📷 צלם שוב">📷 Retake</button></div>
+  </section>
+
+  <!-- SPOT CHECK: one place, before and after the fix -->
+  <section id="spotfix" class="screen" hidden>
+    <p class="small" data-he="אחרי שתיקנת אות: בחר את הבדיקה ואת המקום, צלם רק את המקום הזה מקרוב, והאפליקציה תשווה לפני ואחרי ותגיד אם האות נראית טובה עכשיו. ההחלטה תמיד שלך.">After fixing a letter: choose the check and the place, photograph only that place up close, and the app compares before and after. You decide.</p>
+    <label class="field"><span data-he="הבדיקה">The check</span> <select id="sfScan"></select></label>
+    <div id="sfPlaces" class="sf-places"></div>
+    <div id="sfStep2" hidden>
+      <h2 data-he="צלם את המקום אחרי התיקון">Photograph the place after the fix</h2>
+      <div class="row"><label class="big primary file-btn"><span data-he="📷 צלם את המקום">📷 Photograph the place</span><input id="sfCam" type="file" accept="image/*" capture="environment" hidden></label><label class="big file-btn"><span data-he="🖼 בחר תמונה">🖼 Choose a photo</span><input id="sfFile" type="file" accept="image/*" hidden></label></div>
+      <p class="small" data-he="צלם קרוב, ישר מעל האות, באור טוב. אחרי הצילום גע באות שתיקנת.">Photograph close, straight above the letter, in good light. Then tap the letter you fixed.</p>
+    </div>
+    <div id="sfStep3" hidden>
+      <div class="frame-wrap" dir="ltr"><canvas id="sfAfter"></canvas></div>
+      <p class="small" data-he="גע באות שתיקנת (אם היא לא באמצע). אפשר להגדיל או להקטין:">Tap the letter you fixed. Size:</p>
+      <label class="small"><input id="sfSize" type="range" min="0.4" max="3" step="0.05" value="1"> <span data-he="גודל האות">letter size</span></label>
+    </div>
+    <div id="sfResult" hidden>
+      <div class="sf-pair" dir="ltr"><figure><canvas id="sfBeforeCv" width="240" height="240"></canvas><figcaption data-he="לפני">Before</figcaption></figure><figure><canvas id="sfAfterCv" width="240" height="240"></canvas><figcaption data-he="אחרי">After</figcaption></figure></div>
+      <div id="sfFacts" class="note"></div>
+      <div id="sfAi" class="ai-answer" hidden></div>
+      <div class="row"><button id="sfSave" class="primary" type="button" data-he="💾 שמור עם הבדיקה">💾 Save with the check</button><button id="sfAgain" type="button" data-he="📷 צלם שוב">📷 Again</button></div>
+      <div id="sfMsg" class="small"></div>
+    </div>
+  </section>
+
+  <!-- LIGHT-THROUGH -->
+  <section id="light" class="screen" hidden>
+    <p class="small" data-he="צלם את הקלף כשהאור <b>מאחוריו</b> (מול חלון או מנורה), כך שהקלף כולו מואר מאחור. במקום שיש בו חור קטן או סדק, האור עובר ונראה כנקודה בהירה. האפליקציה מסמנת נקודות כאלה – <b>אדום</b> בתוך אות או נוגע בה, <b>כתום</b> בקלף עצמו.">Photograph the klaf with the light BEHIND it (a window or a lamp). Where there is a tiny hole or crack the light comes through as a bright dot. Red = in or touching a letter, orange = in the klaf.</p>
+    <div class="row"><label class="big primary file-btn"><span data-he="📷 צלם מול האור">📷 Photograph against the light</span><input id="lightCam" type="file" accept="image/*" capture="environment" hidden></label><label class="big file-btn"><span data-he="🖼 בחר תמונה">🖼 Choose a photo</span><input id="lightFile" type="file" accept="image/*,.heic,.heif" hidden></label></div>
+    <div id="lightRes" hidden>
+      <div id="lightSum" class="note"></div>
+      <div class="canvas-wrap" dir="ltr"><canvas id="lightCanvas" class="light-canvas"></canvas></div>
+      <p class="small" data-he="גע בנקודה ברשימה כדי לראות אותה מוגדלת.">Tap a dot in the list to see it big.</p>
+      <div id="lightList" class="light-list"></div>
+    </div>
+  </section>
+
+  <!-- RULES -->
+  <section id="rules" class="screen" hidden>
+    <div id="weakBox" class="note"></div>
+    <input id="rulesFilter" class="search" placeholder="חיפוש בכללים" autocomplete="off">
+    <div id="rulesList" class="rules-list"></div>
+  </section>
+
+  <!-- STUDENT -->
+  <section id="student" class="screen" hidden>
+    <p class="small" data-he="דף לימוד לתלמיד: אותיות ומקומות קשים מהבדיקות שלך. התלמיד עונה &quot;כשר או לא?&quot;, ואחר כך רואה מה הסופר ענה, ו־Qwen מסביר לפי הכללים שלך.">Student page: hard letters and places from your checks. The student answers "kosher or not?", then sees what the sofer answered, and Qwen explains using your rules.</p>
+    <div id="stScore" class="small"></div>
+    <div id="stCard" class="st-card">
+      <canvas id="stCanvas" width="360" height="360"></canvas>
+      <div id="stQ" class="st-q"></div>
+      <div id="stBtns" class="row wrap"></div>
+      <div id="stAns" class="note" hidden></div>
+      <div id="stAi" class="ai-answer" hidden></div>
+      <div class="row"><button id="stExplain" type="button" hidden data-he="🤖 Qwen, הסבר לי">🤖 Qwen, explain</button><button id="stNext" class="primary" type="button" data-he="לשאלה הבאה ←">Next question →</button></div>
+    </div>
+  </section>
+
+  <!-- STATISTICS -->
+  <section id="stats" class="screen" hidden>
+    <div id="statsBody"></div>
+  </section>
+
+  <!-- JOBS -->
+  <section id="jobs" class="screen" hidden>
+    <div id="jobsBody"></div>
+    <details class="job-add"><summary data-he="📥 קיבלתי מזוזות מלקוח">📥 I received mezuzot from a customer</summary>
+      <input id="jobCust" class="search" placeholder="שם הלקוח" autocomplete="off">
+      <div id="jobCustItems"></div>
+    </details>
+  </section>
+
   <!-- PAGES: a file with many pages -->
   <section id="pages" class="screen" hidden>
     <p id="pagesInfo" class="small"></p>
@@ -138,6 +235,8 @@
     <button id="cmpBtn" class="big" hidden></button>
     <button id="certBtn" class="big">📜 Result &amp; certificate</button>
     <div id="qualityBox"></div>
+    <div id="aiChanges" class="ai-changes" hidden></div>
+    <div id="scribeBox" class="scribe-box"></div>
     <div id="summary" class="summary"></div>
     <div id="levelBox" class="level-box" hidden></div>
     <div id="styleBox" class="style-box" hidden></div>
@@ -150,12 +249,13 @@
     <div id="catBar" class="cat-bar" hidden></div>
     <p class="small" data-he="גע במקום מסומן בתמונה כדי לראות אותו מוגדל וחד. כשהתמונה מוגדלת אפשר לגרור אותה עם העכבר או האצבע. גע בתיבה של סוג כדי לראות רק אותו, ושוב כדי לראות הכול.">Tap a marked place on the picture to see it big and sharp. When the picture is zoomed in you can drag it with the mouse or a finger. Tap a kind box to see only that kind, and again to see all.</p>
     <p class="small" id="aiReportLine"></p>
+    <div class="voice-row"><button id="voiceBtn" type="button" data-he="🔊 הקראה קולית">🔊 Read aloud</button><span id="voiceSt" class="small"></span></div>
     <label class="sort-row"><span data-he="סדר המקומות:">Order of the places:</span>
       <select id="sortSel"><option value="order" data-he="לפי סדר המזוזה">In mezuzah order</option><option value="serious" data-he="חמור קודם">Serious first</option><option value="light" data-he="קל קודם">Light first</option></select></label>
     <p class="small" id="answerHint" data-he="בכל מקום מסומן אפשר לענות <b>כשר</b> / <b>פסול</b> / <b>בעיית הידור</b> ולהסביר במילים שלך (בהקלדה או ב־🎤 דיבור). ההסבר נשמר עם התמונה של המקום, ובפעם הבאה שיימצא מקום דומה ההסבר שלך יוצג לידו.">On each marked place you can answer <b>kosher</b> / <b>not kosher</b> / <b>mehudar problem</b> and explain in your own words (typing or 🎤 voice). The explanation is saved with the picture of the place, and next time a similar place is found your explanation is shown next to it.</p>
     <ol id="issueList" class="issues"></ol>
     <p class="disclaimer">These are only places to check. The sofer decides.</p>
-    <div class="row"><button id="retakeBtn">Retake photo</button><button class="primary" data-go="home">Done</button></div>
+    <div class="row"><button id="retakeBtn">Retake photo</button><button class="primary" id="reportDone" data-go="home">Done</button></div>
   </section>
 
   <!-- BIG ZOOM OF ONE MARKED PLACE (opens when a mark on the report picture is tapped) -->
@@ -178,6 +278,11 @@
         <button id="spotOut" type="button" aria-label="Show more of the klaf">−</button>
         <span id="spotScale" class="small" dir="rtl"></span>
         <button id="spotIn" type="button" aria-label="Zoom in more">+</button>
+      </div>
+      <div class="spot-row light-row">
+        <label class="small"><span data-he="☀ בהירות">☀ Brightness</span> <input id="spotBright" type="range" min="0.5" max="2.2" step="0.05" value="1"></label>
+        <label class="small"><span data-he="◐ ניגודיות">◐ Contrast</span> <input id="spotContrast" type="range" min="0.5" max="3" step="0.05" value="1"></label>
+        <button id="spotLightReset" type="button" class="spot-x" data-he="רגיל">Normal</button>
       </div>
       <div class="spot-row">
         <button id="spotPrev" type="button" data-he="→ המקום הקודם">← Previous place</button>
@@ -206,9 +311,18 @@
       <button id="sumGo" type="button" data-he="🤖 כתוב סיכום ללקוח">🤖 Write a summary for the customer</button>
       <div id="sumBox" hidden>
         <textarea id="sumText" rows="5" dir="rtl"></textarea>
-        <div class="row wrap"><button id="sumCopy" type="button" data-he="📋 העתק">📋 Copy</button><button id="sumWa" type="button" data-he="💬 וואטסאפ">💬 WhatsApp</button><button id="sumPrint" type="button" data-he="🖨 הדפס">🖨 Print</button><button id="sumToCert" type="button" data-he="הוסף להערות בתעודה">Add to the certificate notes</button></div>
+        <label class="small"><input type="checkbox" id="sumPhoto" checked> <span data-he="📷 לצרף את תמונת המזוזה">📷 Attach the photo of the mezuzah</span></label>
+        <div class="row wrap"><button id="sumWa" type="button" class="primary" data-he="💬 וואטסאפ">💬 WhatsApp</button><button id="sumMail" type="button" data-he="✉ אימייל">✉ Email</button><button id="sumPrint" type="button" data-he="🖨 מדפסת">🖨 Printer</button><button id="sumCopy" type="button" data-he="📋 העתק">📋 Copy</button><button id="sumToCert" type="button" data-he="הוסף להערות בתעודה">Add to the certificate notes</button></div>
       </div>
       <div id="sumMsg" class="small"></div>
+    </div>
+    <div id="receiptBox" class="receipt-box" hidden>
+      <h2 data-he="🧾 חשבון וקבלה">🧾 Bill and receipt</h2>
+      <p class="small" id="receiptFor"></p>
+      <div id="receiptLines"></div>
+      <div class="receipt-total"><span data-he="סה״כ">Total</span> <b id="receiptTotal">0</b></div>
+      <div class="row"><button id="receiptGo" class="primary" type="button" data-he="🧾 הפק קבלה">🧾 Make a receipt</button></div>
+      <div id="receiptMsg" class="small"></div>
     </div>
     <div id="certNeedBiz" class="note warn" hidden data-he="הוסף את שם העסק ב<button class=&quot;link&quot; data-go=&quot;library&quot;>ספרייה ובינה ← פרטי העסק</button> כדי שיופיע על התעודה.">Add your business name in <button class="link" data-go="library">Library &amp; AI → Business details</button> so it appears on the certificate.</div>
     <h2>Preview</h2>
@@ -310,6 +424,26 @@
     <p class="small">Higher = more spots marked (more false alarms). Lower = only clear cracks.</p>
     <label class="ok-switch"><input type="checkbox" id="aiDaily" role="switch"> <span data-he="🤖 סיכום יומי של מה ש־Qwen למד (רשימת הכללים החדשים בדף הבית, כדי לבדוק שהוא הבין)">🤖 Daily summary of what Qwen learned (the new rules, on the home page)</span></label>
     <label class="ok-switch"><input type="checkbox" id="aiRemind" role="switch"> <span data-he="🤖 תזכורות וואטסאפ אוטומטיות: Qwen כותב תזכורת מנומסת ללקוחות שהגיע זמן לבדוק את המזוזות שלהם">🤖 Automatic WhatsApp reminders: Qwen writes a polite reminder for customers who are due</span></label>
+    <h3 data-he="דפים">Pages</h3>
+    <div class="row wrap"><button data-go="rules" type="button" data-he="📏 כל הכללים ש־Qwen למד">📏 All rules Qwen learned</button><button data-go="stats" type="button" data-he="📊 סטטיסטיקה">📊 Statistics</button><button id="studentGo" type="button" data-he="🎓 דף לימוד לתלמיד">🎓 Student learning page</button></div>
+    <h3 data-he="בדיקה">Checking</h3>
+    <label class="ok-switch"><input type="checkbox" id="setParts" role="switch"> <span data-he="🤖 לפני הבדיקה: לבדוק אם חלק מהתמונה מטושטש או חשוך (ו־Qwen אומר איזה חלק לצלם שוב)">🤖 Before the check: look for a blurry or dark part (Qwen says which part to retake)</span></label>
+    <h3 data-he="לקוחות ועסק">Customers and business</h3>
+    <label class="ok-switch"><input type="checkbox" id="setRoom" role="switch"> <span data-he="🚪 לרשום מאיזו דלת / חדר כל מזוזה (כדי לא להתבלבל בין מזוזות)">🚪 Note the door / room of each mezuzah</span></label>
+    <label class="ok-switch"><input type="checkbox" id="setJobRemind" role="switch"> <span data-he="⏰ תזכורת כשמזוזות אצלי יותר מ־">⏰ Remind me when mezuzot are with me more than</span> <input id="setJobDays" type="number" min="1" max="90" value="7" class="days"> <span data-he="ימים">days</span></label>
+    <label class="ok-switch"><input type="checkbox" id="setPrices" role="switch"> <span data-he="🧾 מחירון: אחרי בדיקה האפליקציה מחשבת את הסכום ללקוח ומפיקה קבלה">🧾 Price list: after a check the app adds up the total and makes a receipt</span></label>
+    <div id="priceBox" class="price-box" hidden>
+      <div id="priceList"></div>
+      <div class="row"><button id="priceAdd" type="button" data-he="+ הוסף מחיר">+ Add a price</button><button id="priceSave" class="primary" type="button" data-he="שמור מחירון">Save price list</button></div>
+    </div>
+    <h3 data-he="כללי">General</h3>
+    <label class="ok-switch"><input type="checkbox" id="setDark" role="switch"> <span data-he="🌙 מצב כהה">🌙 Dark mode</span></label>
+    <label class="ok-switch"><input type="checkbox" id="setPin" role="switch"> <span data-he="🔒 קוד כניסה (PIN) לפתיחת האפליקציה">🔒 PIN code to open the app</span></label>
+    <h3 data-he="💾 גיבוי אוטומטי">💾 Automatic backup</h3>
+    <p class="small" data-he="גיבוי של ספריית האותיות, הכללים ש־Qwen למד, המקומות שסימנת והמחירון – פעם ביום, לתיקייה שתבחר (דיסק און קי, כונן אחר, כל תיקייה).">A backup of the letter library, Qwen's rules, your marked places and the price list – once a day, to the folder you choose.</p>
+    <div id="backupInfo" class="small"></div>
+    <div class="row wrap"><button id="backupPick" type="button" data-he="📁 בחר תיקייה לגיבוי">📁 Choose a backup folder</button><button id="backupNow" type="button" data-he="💾 גבה עכשיו">💾 Back up now</button><label class="file-btn"><span data-he="⬆ שחזר מגיבוי">⬆ Restore from a backup</span><input id="backupRestore" type="file" accept=".json,application/json" hidden></label></div>
+    <div id="backupPcRow" class="row" hidden><input id="backupPcDir" dir="ltr" placeholder="/media/usb/backup  או  E:\backup" autocomplete="off"><button id="backupPcSave" type="button" data-he="שמור תיקייה במחשב">Save PC folder</button></div>
     <details><summary>Danger zone</summary>
       <button id="clearLib" class="danger">Delete all library letters</button>
       <button id="clearReview" class="danger">Delete all unsure letters</button>
@@ -366,6 +500,15 @@
     <div class="row"><button id="whyMic" type="button" class="mic" hidden data-he="🎤 דבר">🎤 Speak</button></div>
     <p id="whyPast" class="small" hidden></p>
     <div class="row"><button id="whySave" class="primary" type="button" data-he="שמור">Save</button><button id="whySkip" type="button" data-he="דלג">Skip</button></div>
+  </div>
+</div>
+<!-- PIN: the app opens only with the code -->
+<div id="lockBox" class="lock-box" hidden>
+  <div class="lock-card">
+    <b id="lockTitle" data-he="🔒 הקש את הקוד">🔒 Type the code</b>
+    <input id="lockInput" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off" dir="ltr">
+    <div id="lockPad" class="lock-pad" dir="ltr"></div>
+    <div id="lockMsg" class="small"></div>
   </div>
 </div>
 <div id="pageBar" class="page-bar" hidden><span></span> <button class="primary" type="button"></button></div>

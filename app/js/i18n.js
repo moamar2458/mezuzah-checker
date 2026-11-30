@@ -7,8 +7,27 @@ export const setLang = (l) => { lang = l === 'en' ? 'en' : 'he'; };
 /** T('English', 'עברית') → the text in the current language. */
 export const T = (en, he) => (lang === 'he' ? he : en);
 export const locale = () => (lang === 'he' ? 'he-IL' : 'en-GB');
-export const dateStr = (d) => new Date(d).toLocaleDateString(locale());
-export const dateTimeStr = (d) => new Date(d).toLocaleString(locale());
+/** The date in the Hebrew calendar, e.g. "ט׳ בכסלו תשפ״ז" (empty where the browser cannot). */
+let hebFmt = null;
+function gematria(n) {
+  const ones = ['', 'א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ז', 'ח', 'ט'], tens = ['', 'י', 'כ', 'ל', 'מ', 'נ', 'ס', 'ע', 'פ', 'צ'], hund = ['', 'ק', 'ר', 'ש', 'ת', 'תק', 'תר', 'תש', 'תת', 'תתק'];
+  let t = hund[Math.floor(n / 100)] + tens[Math.floor((n % 100) / 10)] + ones[n % 10];
+  t = t.replace('יה', 'טו').replace('יו', 'טז');
+  return t.length > 1 ? `${t.slice(0, -1)}״${t.slice(-1)}` : `${t}׳`;
+}
+export function hebDate(d) {
+  try {
+    if (!hebFmt) hebFmt = new Intl.DateTimeFormat('he-IL-u-ca-hebrew', { day: 'numeric', month: 'long', year: 'numeric' });
+    // some browsers write the numbers in digits ("20 בכסלו 5787"): write them in Hebrew letters ("כ׳ בכסלו תשפ״ז")
+    return hebFmt.format(new Date(d)).replace(/\d+/g, (m) => gematria(Number(m) % 1000));
+  } catch { return ''; }
+}
+const withHeb = (t, d) => { const h = hebDate(d); return h ? `${t} (${h})` : t; };
+/** The regular date, and next to it the Hebrew date. */
+export const dateStr = (d) => withHeb(new Date(d).toLocaleDateString(locale()), d);
+export const dateTimeStr = (d) => withHeb(new Date(d).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }), d);
+/** Only the regular date (for narrow places and files). */
+export const plainDate = (d) => new Date(d).toLocaleDateString(locale());
 
 /**
  * Translate the fixed texts of a page. `dict` maps the English text (trimmed) to Hebrew.

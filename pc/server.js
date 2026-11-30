@@ -294,6 +294,19 @@ async function api(req, res, p) {
     if (p !== '/api/model/meta' && p !== '/api/model') return send(res, 403, { error: 'This pairing code can only share letters' });
   }
 
+  // automatic backup of the phone's library and rules into a folder of this PC (a USB stick, another drive…) – owner only
+  if (p === '/api/backup' && m === 'POST' && user.role === 'owner') {
+    const b = await readBody(req, 300e6);
+    const dir = String(b.dir || '').trim(), name = String(b.name || '');
+    if (!dir || !path.isAbsolute(dir)) return send(res, 400, { error: 'The folder must be a full path, like /media/usb/backup or E:\\backup' });
+    if (!/^mezuzah-backup-[0-9-]+\.json$/.test(name)) return send(res, 400, { error: 'bad file name' });
+    try {
+      await fsp.mkdir(dir, { recursive: true });
+      await fsp.writeFile(path.join(dir, name), typeof b.data === 'string' ? b.data : JSON.stringify(b.data));
+      log(`Backup saved: ${path.join(dir, name)}`);
+      return send(res, 200, { ok: true, file: path.join(dir, name) });
+    } catch (e) { return send(res, 500, { error: `The backup could not be written there: ${e.message}` }); }
+  }
   // the scanner connected to this PC, and PDF files (first page) – for the owner only
   if (p === '/api/scanners' && m === 'GET' && user.role === 'owner') {
     const q = new URL(req.url, 'http://x').searchParams;
@@ -412,7 +425,7 @@ async function api(req, res, p) {
   if (p === '/api/scans' && m === 'GET') {
     const out = [];
     for (const id of await fsp.readdir(path.join(DATA, 'scans'))) {
-      try { const mt = JSON.parse(await fsp.readFile(path.join(DATA, 'scans', id, 'meta.json'), 'utf8')); out.push({ uid: mt.uid, date: mt.date, device: mt.device, mode: mt.mode, stats: mt.stats, nIssues: (mt.issues || []).length, style: mt.style || null, level: mt.level ? mt.level.level : null, customerName: mt.customerName, itemName: mt.itemName, customerUid: mt.customerUid, itemUid: mt.itemUid, printed: !!((mt.printWarningsPC || []).length || (mt.printWarnings || []).length), verdict: mt.result ? mt.result.verdict : null }); } catch { /* skip */ }
+      try { const mt = JSON.parse(await fsp.readFile(path.join(DATA, 'scans', id, 'meta.json'), 'utf8')); out.push({ uid: mt.uid, date: mt.date, device: mt.device, mode: mt.mode, stats: mt.stats, nIssues: (mt.issues || []).length, style: mt.style || null, level: mt.level ? mt.level.level : null, customerName: mt.customerName, itemName: mt.itemName, customerUid: mt.customerUid, itemUid: mt.itemUid, printed: !!((mt.printWarningsPC || []).length || (mt.printWarnings || []).length), verdict: mt.result ? mt.result.verdict : null, scribe: mt.scribe || null, receipt: mt.receipt || null }); } catch { /* skip */ }
     }
     out.sort((a, b) => b.date - a.date);
     return send(res, 200, out);
@@ -440,6 +453,9 @@ async function api(req, res, p) {
       if (typeof b.styleWhy === 'string') { mt.styleWhy = b.styleWhy.slice(0, 600); mt.styleFrom = STYLE_IDS.includes(b.styleFrom) ? b.styleFrom : null; }
       if (b.level) mt.level = b.level;
       if (Array.isArray(b.issues)) mt.issues = b.issues.slice(0, 500);
+      if (typeof b.scribe === 'string') mt.scribe = b.scribe.slice(0, 80);
+      if (b.receipt && typeof b.receipt === 'object') mt.receipt = { no: Number(b.receipt.no) || 0, total: Number(b.receipt.total) || 0, date: Number(b.receipt.date) || Date.now() };
+      if (Array.isArray(b.aiChanges)) mt.aiChanges = b.aiChanges.slice(0, 20).map((x) => String(x || '').slice(0, 200));
       await fsp.writeFile(f, JSON.stringify(mt));
       return send(res, 200, { ok: true });
     } catch { return send(res, 404, { error: 'check not found' }); }

@@ -14,7 +14,7 @@ import { printedCheck } from './fraud.js';
 import { VERDICTS, certificateHTML, CERT_CSS, printCertificate, checkSummaryText } from './certificate.js';
 import { queueResult, queueMarks, pcRequest } from './sync.js';
 import { parseReference } from './reference.js';
-import { b64ToU8 } from './library.js';
+import { b64ToU8, u8ToB64 } from './library.js';
 import { T, dateStr, dateTimeStr, translatePage, getLang } from './i18n.js';
 import { HE_APP } from './lang-he.js';
 import { STYLES, buildPrototypes, styleName } from './styles.js';
@@ -28,6 +28,14 @@ import { readPixels, pixelMode, pixelHelp } from './pixels.js';
 import { aiStatus, learnFromWords as aiLearn, workQueue, getRules, deleteRule, pendingCount, rulesFor, styleRules, viewPng } from './ai-local.js';
 import { explainSpot, askSpot, guessLetter, customerSummary, reminderText, findConflicts, whichCustomer, helpAnswer } from './ai-features.js';
 import { KIND_WORDS } from './level.js';
+import { guessQuad, lineQuality, partImage } from './frame.js';
+import { findLightSpots } from './lightcheck.js';
+import { letterInfo, shapeAlike, usualLetterH } from './spotfix.js';
+import { warpQuad } from './klaf.js';
+import { similarity } from './fraud.js';
+import { partProblem, fixLooksGood, whatChanged, sameHand, teachStudent } from './ai-features.js';
+import { updateRule, forgetKey, mergeRules } from './ai-local.js';
+import { plainDate } from './i18n.js';
 translatePage(HE_APP);
 
 const $ = (id) => document.getElementById(id);
@@ -37,6 +45,8 @@ const TITLES = {
   home: T('Mezuzah Checker', 'בודק מזוזות'), camera: T('Take a photo', 'צילום'), busy: T('Checking…', 'בודק…'), report: T('Places to check', 'מקומות לבדיקה'),
   learned: T('Learned', 'נלמד'), retake: T('Take the photo again', 'צלם שוב'), review: T('Review unsure letters', 'אותיות לבדיקה'), library: T('Library & AI', 'ספרייה ובינה'), reference: T('Reference text', 'נוסח המזוזה'), history: T('History', 'היסטוריה'),
   who: T('Who is this check for?', 'עבור מי הבדיקה?'), customers: T('Customers & reminders', 'לקוחות ותזכורות'), customer: T('Customer', 'לקוח'), compare: T('Before / after', 'לפני / אחרי'), cert: T('Result & certificate', 'תוצאה ותעודה'),
+  frame: T('Check the frame', 'בדיקת המסגרת'), spotfix: T('Spot check after a fix', 'בדיקת מזוזה נקודתית'), light: T('Light-through check', 'בדיקה מול האור'),
+  rules: T('Rules Qwen learned', 'הכללים ש־Qwen למד'), student: T('Student learning', 'לימוד לתלמיד'), stats: T('Statistics', 'סטטיסטיקה'), jobs: T('Jobs', 'עבודות'),
 };
 
 let state = { mode: 'check', refText: MEZUZAH_TEXT, refConfirmed: false, modelJson: null, sens: 0.15, target: null };
@@ -54,10 +64,11 @@ function show(id, push = true) {
   for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
   if ($('pageBar') && !['report', 'learned', 'retake', 'cert', 'compare'].includes(id)) $('pageBar').hidden = true;
   if ($('spotBox') && !$('spotBox').hidden) closeSpot();
+  if (id !== 'report') voiceStop();
   $('title').textContent = TITLES[id] || '';
   $('backBtn').hidden = id === 'home';
   window.scrollTo(0, 0);
-  const enter = { home: refreshHome, review: openReview, library: openLibrary, reference: openReference, history: openHistory, customers: openCustomers, who: openWho }[id];
+  const enter = { home: refreshHome, review: openReview, library: openLibrary, reference: openReference, history: openHistory, customers: openCustomers, who: openWho, rules: openRules, student: openStudent, stats: openStats, jobs: openJobs, spotfix: openSpotFix, light: openLight }[id];
   if (enter) enter();
 }
 $('backBtn').onclick = () => show(stack.pop() || 'home', false);
@@ -81,7 +92,9 @@ async function init() {
     let code = ''; try { code = localStorage.getItem('pairCode') || ''; } catch { /* private mode */ }
     if (!s.code && code) await saveSettings({ code, url: '' });
   }
+  setts = { ...SETT_DEFAULT, ...((await db.get('setts')) || {}) };
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  await pinGate();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   show('home', false);
   runSync();
@@ -90,6 +103,7 @@ async function init() {
   const aiWork = () => workQueue(ruleMade).then(showAiLine).catch(() => {});
   setTimeout(aiWork, 4000); setInterval(aiWork, 5 * 60000);
   window.addEventListener('online', runSync);
+  setTimeout(autoBackup, 8000); setInterval(autoBackup, 3 * 3600e3);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') runSync(); });
 }
 
@@ -132,9 +146,9 @@ async function pickCustomer(c) {
   for (const it of items) {
     const li = document.createElement('li');
     li.innerHTML = '<span></span><span class="sub"></span>';
-    li.firstChild.textContent = it.name;
+    li.firstChild.textContent = itemLabel(it);
     li.lastChild.textContent = it.lastCheck ? T(`last ${dateStr(it.lastCheck)}`, `נבדקה ${dateStr(it.lastCheck)}`) : T('not checked yet', 'עוד לא נבדקה');
-    li.onclick = () => { state.target = { customer: c, item: it }; for (const x of ul.children) x.classList.toggle('sel', x === li); $('whoGo').hidden = false; };
+    li.onclick = () => { state.target = { customer: c, item: it }; for (const x of ul.children) x.classList.toggle('sel', x === li); $('whoGo').hidden = false; showRoomBox(it); };
     ul.appendChild(li);
   }
   if (items.length === 1) ul.firstChild.click();
@@ -148,8 +162,8 @@ $('newItemBtn').onclick = async () => {
   await pickCustomer(whoCust);
   [...$('itemPick').children].at(-1).click();
 };
-$('whoGo').onclick = () => startCapture('check', true);
-$('whoSkip').onclick = () => { state.target = null; startCapture('check', true); };
+$('whoGo').onclick = async () => { await saveRoomBox(); startCapture('check', true); };
+$('whoSkip').onclick = () => { state.target = null; $('roomBox').hidden = true; startCapture('check', true); };
 
 // ---------- customers & reminders ----------
 async function openCustomers() {
@@ -205,7 +219,7 @@ async function openCustomer(cuid) {
   if (!curCust) return;
   show('customer');
   $('title').textContent = curCust.name;
-  $('cName').value = curCust.name; $('cPhone').value = curCust.phone || ''; $('cAddress').value = curCust.address || ''; $('cNotes').value = curCust.notes || '';
+  $('cName').value = curCust.name; $('cPhone').value = curCust.phone || ''; $('cAddress').value = curCust.address || ''; $('cNotes').value = curCust.notes || ''; $('cEmail').value = curCust.email || '';
   const box = $('cItems'); box.innerHTML = '';
   const items = await C.itemsOf(cuid);
   if (!items.length) box.innerHTML = `<p class="small">${T('No mezuzot yet.', 'אין עדיין מזוזות.')}</p>`;
@@ -214,8 +228,19 @@ async function openCustomer(cuid) {
     const card = document.createElement('div'); card.className = 'item-card';
     card.innerHTML = `<b></b><div class="small last"></div><div class="small due"></div>
       <div class="row"><label class="small">${T('Check every', 'בדיקה כל')} <input type="number" min="1" max="120" class="months"> ${T('months', 'חודשים')}</label></div>
-      <div class="row"><button class="primary go">📷 ${T('Check now', 'בדוק עכשיו')}</button><button class="cal">📅 ${T('Reminder', 'תזכורת')}</button><button class="del danger">${T('Remove', 'הסר')}</button></div>`;
-    card.querySelector('b').textContent = it.name;
+      ${setts.room ? `<div class="row"><input class="room" placeholder="${T('Door / room, e.g. kitchen', 'דלת / חדר, למשל: מטבח')}"><input class="mark" placeholder="${T('Mark to tell it apart', 'סימן זיהוי, למשל: בית מזוזה כסוף')}"></div>` : ''}
+      <div class="small job-st"></div>
+      <div class="row wrap"><button class="primary go">📷 ${T('Check now', 'בדוק עכשיו')}</button><button class="job">📥 ${T('With me now', 'התקבלה אצלי')}</button><button class="cal">📅 ${T('Reminder', 'תזכורת')}</button><button class="del danger">${T('Remove', 'הסר')}</button></div>`;
+    card.querySelector('b').textContent = itemLabel(it);
+    if (setts.room) {
+      const ri = card.querySelector('.room'), mk = card.querySelector('.mark'); ri.value = it.room || ''; mk.value = it.mark || '';
+      const keep = async () => { const r = await C.saveItem({ ...it, room: ri.value, mark: mk.value }); Object.assign(it, r); await queueRecords([], [r]); card.querySelector('b').textContent = itemLabel(r); };
+      ri.onchange = keep; mk.onchange = keep;
+    }
+    const jst = card.querySelector('.job-st'), jb = card.querySelector('.job');
+    jst.textContent = it.job && it.job.state !== 'returned' ? `📋 ${JOB_NAMES[it.job.state]()} ${T('since', 'מאז')} ${dateStr(it.job.since)}` : '';
+    jb.hidden = !!(it.job && it.job.state !== 'returned');
+    jb.onclick = async () => { await setJob(it, 'here'); openCustomer(cuid); };
     card.querySelector('.last').textContent = it.lastCheck ? `${T('Last checked', 'נבדקה לאחרונה')} ${dateStr(it.lastCheck)}` : T('Not checked yet', 'עוד לא נבדקה');
     const dueEl = card.querySelector('.due');
     dueEl.textContent = due ? `${st === 'overdue' ? T('Overdue since', 'באיחור מאז') : T('Next check', 'הבדיקה הבאה')} ${dateStr(due)}` : '';
@@ -231,7 +256,7 @@ async function openCustomer(cuid) {
 }
 $('cSave').onclick = async () => {
   if (!$('cName').value.trim()) { alert(T('Please enter a name.', 'נא להזין שם.')); return; }
-  curCust = await C.saveCustomer({ ...curCust, name: $('cName').value, phone: $('cPhone').value, address: $('cAddress').value, notes: $('cNotes').value });
+  curCust = await C.saveCustomer({ ...curCust, name: $('cName').value, phone: $('cPhone').value, address: $('cAddress').value, email: $('cEmail').value, notes: $('cNotes').value });
   await queueRecords([curCust], []); runSync();
   $('title').textContent = curCust.name;
 };
@@ -301,7 +326,7 @@ async function refreshHome() {
   $('dueBanner').textContent = due.length ? `🔔 ${T(`${due.length} mezuzah check${due.length > 1 ? 's are' : ' is'} due${over ? ` (${over} overdue)` : ' soon'}`, `${due.length} בדיקות מזוזה ${over ? `(${over} באיחור)` : 'בקרוב'}`)}: ${due.slice(0, 3).map((d) => d.customer.name).join(', ')}${due.length > 3 ? '…' : ''}` : '';
   $('dueBanner').onclick = () => show('customers');
   $('pcLink').hidden = location.hostname === 'moamar2458.github.io';
-  showAiLine(); showDaily();
+  showAiLine(); showDaily(); showResume(); showJobBanner(); showBackupNote();
   $('homeStatus').innerHTML = `${T(`Library: <b>${nSamples}</b> sure letters · <b>${nReview}</b> to review · <b>${nScans}</b> mezuzot checked`, `ספרייה: <b>${nSamples}</b> אותיות בטוחות · <b>${nReview}</b> לבדיקה · <b>${nScans}</b> מזוזות נבדקו`)}<br>${model}<br><span id="syncLine"></span>`;
   showSyncStatus();
 }
@@ -644,9 +669,13 @@ async function process(img) {
   // read the photo exactly (some browsers change canvas pixels for privacy – see pixels.js)
   if ((await pixelMode()) === 'bad' && !confirm(`${pixelHelp(T)}\n\n${T('Check anyway?', 'לבדוק בכל זאת?')}`)) { show('home', false); return; }
   const data = await readPixels(ctx, 0, 0, w, h);
+  // the photo first, with the green frame: the sofer moves it if it is wrong (and sees a blurry or dark part)
+  const quad = await chooseFrame(img, data, w, h);
+  if (!quad) { startCapture(state.mode, true); return; }
+  show('busy', false);
   let res;
   try {
-    res = await runJob({ rgba: data.buffer, w, h, maxSide: ANALYSIS_MAX, refText: state.refText, modelJson: state.modelJson, sens: state.sens, lang: getLang(), spots: await spotMemory(), styleProtos: await styleProtos() }, [data.buffer]);
+    res = await runJob({ rgba: data.buffer, w, h, maxSide: ANALYSIS_MAX, refText: state.refText, modelJson: state.modelJson, sens: state.sens, lang: getLang(), spots: await spotMemory(), styleProtos: await styleProtos(), quad }, [data.buffer]);
   } catch (err) {
     alert(T('Something went wrong while checking:\n', 'משהו השתבש בבדיקה:\n') + err.message);
     show('home', false); return;
@@ -668,7 +697,7 @@ async function process(img) {
     uid: newUid(), date: Date.now(), mode: state.mode, stats: res.stats || null, issues: res.issues || [],
     quality: res.quality || null, w: res.w, h: res.h, photo,
     customerUid: t ? t.customer.uid : null, itemUid: t ? t.item.uid : null,
-    customerName: t ? t.customer.name : null, itemName: t ? t.item.name : null,
+    customerName: t ? t.customer.name : null, itemName: t ? itemLabel(t.item) : null,
     letters: res.letters || [], letterH: res.letterH || null,
     style: { guess: res.style ? res.style.id : null, conf: res.style ? res.style.conf : 0, known: res.style ? res.style.known : [], chosen: res.style ? res.style.id : null },
     styleIssues: res.styleIssues || {}, metrics: res.metrics || null,
@@ -689,7 +718,9 @@ async function process(img) {
   state.compare = null;
   if (t && res.ok) {
     // the item was checked today: the next check is due in N months
-    const it = await C.recordCheck(t.item.uid, scan.uid, scan.date);
+    let it = await C.recordCheck(t.item.uid, scan.uid, scan.date);
+    // the job list: a mezuzah that is with the sofer is now checked
+    if (it && it.job && it.job.state === 'here') it = await setJob(it, 'checked', false);
     t.item = it;
     await queueRecords([t.customer], [it]);
     // before / after: compare with the last check of the same mezuzah
@@ -705,7 +736,8 @@ async function process(img) {
   // and is sent to the PC (now, or as soon as the PC can be reached)
   await queueScan(scan, photo, learned.sureSamples);
   runSync();
-  if (state.mode === 'learn') showLearned(res, learned); else showReport(res, learned);
+  if (state.mode === 'learn') showLearned(res, learned);
+  else { showReport(res, learned); if (res.ok) keepOpenCheck(scan, img, res, learned); }
 }
 
 async function pruneHistory() {
@@ -765,7 +797,7 @@ async function openCert() {
   $('certNotes').value = (scan.result && scan.result.notes) || '';
   $('certMsg').textContent = scan.result ? `${T('Saved', 'נשמר')} ${dateTimeStr(scan.result.date)}` : '';
   $('sumBox').hidden = !scan.aiSummary; $('sumText').value = scan.aiSummary || ''; $('sumMsg').textContent = '';
-  certPreview();
+  certPreview(); showReceipt();
 }
 $('certBtn').onclick = openCert;
 async function saveResult() {
@@ -777,6 +809,8 @@ async function saveResult() {
   await queueResult(scan.uid, scan.result);
   runSync();
   $('certMsg').textContent = `${T('Saved', 'נשמר')} ${dateTimeStr(scan.result.date)}`;
+  if (scan.itemUid) { const it = await C.getItem(scan.itemUid); if (it && it.job && ['here', 'checked'].includes(it.job.state)) await setJob(it, 'ready', false); }
+  await finishOpenCheck(scan);
   return true;
 }
 $('certSave').onclick = saveResult;
@@ -916,6 +950,7 @@ function showReport(res, learned) {
   showAiReport();
   showStyleBox();
   explainSpots(res); showLevelBox(); fillIssueList(); fillCatBar();
+  voiceStop(); selK = -1; showScribeBox(); showChanges();
   setZoom(1);
   updatePageBar();
 }
@@ -1121,8 +1156,9 @@ function listen(inp, btn, done) {
   try { start(); heard(); } catch { finish(); }
 }
 /** The sofer's answer on one place: kept with the check, in the spot memory (with the picture of the place), and as a training letter. */
-async function saveAnswer(is, k, verdict, li, why) {
+async function saveAnswer(is, k, verdict, li, why, fromUndo = false) {
   const inp = li.querySelector('.answer input');
+  const before = is.answer ? { ...is.answer } : null;
   is.answer = { verdict, why: (why ?? inp.value ?? '').trim().slice(0, 280), date: Date.now() };
   for (const b of li.querySelectorAll('.answer button:not(.mic)')) b.classList.toggle('on', b.className.split(' ')[0] === VERDICT_BTNS.find((x) => x[0] === verdict)[1]);
   const scan = state.lastScan;
@@ -1135,12 +1171,15 @@ async function saveAnswer(is, k, verdict, li, why) {
     await saveSpot(rec); await queueMarks(rec); spotsChanged();
   }
   // the words → the local AI, which makes a rule of them for later checks
-  if (is.answer.why && scan) learnFromWords({ kind: 'spot', letter: label || null, verdict, why: is.answer.why, issueKind: is.kind, note: is.why || is.note || '', image: spotImage(current, is) || (sv ? viewPng(sv.zoom) : null), scanUid: scan.uid, place: k });
+  const key = scan ? `spot:${scan.uid}:${is.sv ?? `${Math.round(is.x)},${Math.round(is.y)}`}` : null;
+  if (!fromUndo) { const after = { ...is.answer }; pushUndo({ label: T('answer', 'תשובה'), undo: () => restoreAnswer(is, before, key), redo: () => restoreAnswer(is, after, key) }); }
+  if (!is.answer.why && fromUndo && key) await forgetKey(key);
+  if (is.answer.why && scan) learnFromWords({ key, kind: 'spot', letter: label || null, verdict, why: is.answer.why, issueKind: is.kind, note: is.why || is.note || '', image: spotImage(current, is) || (sv ? viewPng(sv.zoom) : null), scanUid: scan.uid, place: k });
   // kosher = the letter is a good example of itself: it goes into the letter library (training the letter AI)
   if (verdict === 'kosher' && scan && is.li !== undefined && current.boxes && current.boxes[is.li]) {
     const b = current.boxes[is.li].b;
     const item = (await db.all('review')).find((r) => r.scanUid === scan.uid && r.box && r.box.join() === b.join());
-    if (item && (item.guess || label)) { const smp = await resolveReview(item, item.guess || label); if (smp) await queueSamples([{ ...smp, scanUid: scan.uid }]); }
+    if (item && (item.guess || label)) { const smp = await resolveReview(item, item.guess || label); if (smp) { is._lib = { uid: smp.uid, item }; await queueSamples([{ ...smp, scanUid: scan.uid }]); } }
   }
   drawReport(current, k);
   const okm = li.querySelector('.ok-msg'); okm.textContent = T('Saved ✓', 'נשמר ✓');
@@ -1190,6 +1229,7 @@ function centerOn(fx, fy) {
 }
 function focusIssue(k) {
   const is = current.issues[k];
+  selK = k; markPos(k);
   drawReport(current, k);
   for (const [i, li] of [...$('issueList').children].entries()) li.classList.toggle('sel', i === k);
   setZoom(Math.max(zoom, 3));
@@ -1220,7 +1260,7 @@ const spot = { k: -1, marks: true, size: 1 };
 const SPOT_LETTERS = 8.5; // about 3 cm of a usual mezuzah klaf is this many letter heights
 function openSpot(k) {
   if (!current || !current.issues[k]) return;
-  spot.k = k; spot.dx = spot.dy = 0;
+  spot.k = k; spot.dx = spot.dy = 0; selK = k; markPos(k);
   $('spotBox').hidden = false; document.body.classList.add('no-scroll');
   drawSpot();
 }
@@ -1385,7 +1425,7 @@ $('spotMarks').onclick = () => { spot.marks = !spot.marks; drawSpot(); };
 function stepSpot(dir) {
   const ids = shownIdx(), at = ids.indexOf(spot.k), j = at + dir;
   if (at < 0 || j < 0 || j >= ids.length) return;
-  spot.k = ids[j]; spot.dx = spot.dy = 0;
+  spot.k = ids[j]; spot.dx = spot.dy = 0; selK = spot.k; markPos(spot.k);
   drawReport(current, spot.k);
   for (const [i, li] of [...$('issueList').children].entries()) li.classList.toggle('sel', i === spot.k);
   drawSpot();
@@ -1468,7 +1508,9 @@ async function decide(label) {
   if (!reviewSel) return;
   const { it, cell } = reviewSel;
   if (!label && it.marks && it.marks.length && !confirm(T('This letter has marked places. They are kept only when the letter is confirmed. Remove it anyway?', 'באות הזאת יש מקומות מסומנים. הם נשמרים רק כשמאשרים את האות. להסיר בכל זאת?'))) return;
+  if (it.aiGuess) { const st = (await db.get('aiGuessStats')) || {}; const L = label || 'none'; st[L] = st[L] || { n: 0, wrong: 0 }; st[L].n++; if (it.aiGuess !== L) st[L].wrong++; await db.set('aiGuessStats', st); }
   const sample = await resolveReview(it, label);
+  pushUndo({ label: T('letter decision', 'החלטה על אות'), undo: async () => { await unResolve(it, sample); }, redo: async () => { const again = await resolveReview(it, label); if (again) Object.assign(sample || {}, again); if (!$('review').hidden) openReview(); } });
   if (sample) {
     await queueSamples([sample]);
     if (sample.spot) { await queueMarks(sample.spot); spotsChanged(); }
@@ -1528,9 +1570,9 @@ function renderZoomList() {
       <button type="button" aria-label="${T('Remove', 'הסר')}">🗑</button>`;
     const [sel, inp, del] = [row.querySelector('select'), row.querySelector('input'), row.querySelector('button')];
     sel.value = m.kind; inp.value = m.note || '';
-    sel.onchange = () => { m.kind = sel.value; saveReviewMarks(); drawZoom(); };
+    sel.onchange = () => { const was = m.kind, now = sel.value; m.kind = now; saveReviewMarks(); drawZoom(); pushUndo({ label: T('mark', 'סימון'), undo: () => markEdit(it, () => { m.kind = was; }), redo: () => markEdit(it, () => { m.kind = now; }) }); };
     inp.oninput = () => { m.note = inp.value.trim(); saveReviewMarks(); };
-    del.onclick = () => { it.marks.splice(k, 1); saveReviewMarks(); drawZoom(); };
+    del.onclick = () => { it.marks.splice(k, 1); saveReviewMarks(); drawZoom(); pushUndo({ label: T('mark', 'סימון'), undo: () => markEdit(it, () => { it.marks.splice(k, 0, m); }), redo: () => markEdit(it, () => { const i = it.marks.indexOf(m); if (i >= 0) it.marks.splice(i, 1); }) }); };
     box.appendChild(row);
   });
 }
@@ -1551,7 +1593,9 @@ const endDrag = () => {
   if (!zoomDrag) return;
   const m = { u: Math.min(1, Math.max(0, zoomDrag.u)), v: Math.min(1, Math.max(0, zoomDrag.v)), r: zoomDrag.moved ? zoomDrag.r : 0.07, kind: zoomDrag.kind, note: '' };
   zoomDrag = null;
-  reviewSel.it.marks.push(m); saveReviewMarks(); drawZoom();
+  const it = reviewSel.it;
+  it.marks.push(m); saveReviewMarks(); drawZoom();
+  pushUndo({ label: T('mark', 'סימון'), undo: () => markEdit(it, () => { const i = it.marks.indexOf(m); if (i >= 0) it.marks.splice(i, 1); }), redo: () => markEdit(it, () => { if (!it.marks.includes(m)) it.marks.push(m); }) });
 };
 $('zoomCanvas').addEventListener('pointerup', endDrag);
 $('zoomCanvas').addEventListener('pointercancel', () => { zoomDrag = null; drawZoom(); });
@@ -1674,6 +1718,7 @@ async function openLibrary() {
   $('modelInfo').textContent = info;
   showSpotList(); showAiSection(); showConflicts();
   $('aiDaily').checked = !!(await db.get('aiDaily')); $('aiRemind').checked = !!(await db.get('aiRemind'));
+  showSettings();
   $('sens').value = state.sens; $('sensLbl').textContent = state.sens;
   const ss = await getSettings();
   $('pairCode').value = ss.code; $('pcUrl').value = ss.url;
@@ -1896,17 +1941,6 @@ $('sumGo').onclick = async () => {
   finally { $('sumGo').disabled = false; }
 };
 $('sumCopy').onclick = () => copyText($('sumText').value, $('sumMsg'));
-$('sumWa').onclick = async () => {
-  const scan = state.lastScan, c = scan && scan.customerUid ? await C.getCustomer(scan.customerUid) : null;
-  const text = $('sumText').value;
-  if (c && c.phone) window.open(waLink(c.phone, text), '_blank');
-  else window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
-};
-$('sumPrint').onclick = () => {
-  const w = window.open('', '_blank'); if (!w) return;
-  w.document.write(`<!doctype html><html dir="rtl" lang="he"><meta charset="utf-8"><title>${T('Mezuzah check', 'בדיקת מזוזה')}</title><body style="font:18px/1.6 system-ui,sans-serif;max-width:640px;margin:40px auto;white-space:pre-wrap">${escapeHtml($('sumText').value)}</body></html>`);
-  w.document.close(); w.focus(); w.print();
-};
 $('sumToCert').onclick = () => { const n = $('certNotes'); n.value = (n.value ? n.value + '\n' : '') + $('sumText').value; certPreview(); $('sumMsg').textContent = T('Added to the notes ✓', 'נוסף להערות ✓'); };
 
 // ---------- 9: Qwen goes through the unsure letters first ----------
@@ -2186,6 +2220,1146 @@ async function customerFile(c, out) {
     })();
   }
 }
+
+
+// =====================================================================================================
+// Version 1.0.4: framing, light-through check, spot check after a fix, voice read-out, undo, jobs, prices,
+// statistics, student page, rules page, scribe, PIN, dark mode, backups.
+// =====================================================================================================
+
+// ---------- settings with an on/off switch ----------
+const SETT_DEFAULT = { parts: false, room: false, jobRemind: false, jobDays: 7, prices: false };
+let setts = { ...SETT_DEFAULT };
+async function saveSetts(p) { Object.assign(setts, p); await db.set('setts', setts); }
+const HE_LETTER = { א: 'אלף', ב: 'בית', ג: 'גימל', ד: 'דלת', ה: 'הא', ו: 'וו', ז: 'זין', ח: 'חית', ט: 'טית', י: 'יוד', כ: 'כף', ך: 'כף סופית', ל: 'למד', מ: 'מם', ם: 'מם סופית', נ: 'נון', ן: 'נון סופית', ס: 'סמך', ע: 'עין', פ: 'פא', ף: 'פא סופית', צ: 'צדי', ץ: 'צדי סופית', ק: 'קוף', ר: 'ריש', ש: 'שין', ת: 'תו' };
+const tick = () => new Promise((r) => setTimeout(r, 30));
+const jpeg64 = (cv, q = 0.85) => cv.toDataURL('image/jpeg', q).split(',')[1];
+/** A square crop (size S) of a picture around (cx, cy), `side` picture pixels across. */
+function cropSquare(src, cx, cy, side, S = 160) {
+  const c = document.createElement('canvas'); c.width = c.height = S;
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, S, S);
+  x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+  x.drawImage(src, cx - side / 2, cy - side / 2, side, side, 0, 0, S, S);
+  return c;
+}
+/** Pairs of pictures side by side (left | right), one pair under the other – one picture for Qwen. */
+function pairsImage(pairs, S = 150) {
+  const c = document.createElement('canvas'); c.width = S * 2 + 6; c.height = pairs.length * (S + 6) - 6;
+  const x = c.getContext('2d'); x.fillStyle = '#888'; x.fillRect(0, 0, c.width, c.height);
+  pairs.forEach(([a, b], i) => { x.drawImage(a, 0, i * (S + 6), S, S); x.drawImage(b, S + 6, i * (S + 6), S, S); });
+  return c;
+}
+
+// ---------- 1 + 2: the photo with the green frame, before the check ----------
+let partsJob = 0;
+function chooseFrame(img, data, w, h, opt = {}) {
+  return new Promise((resolve) => {
+    show('frame', false);
+    const found = guessQuad(data, w, h);
+    const whole = [[0, 0], [w, 0], [w, h], [0, h]];
+    let quad = (found || whole).map((p) => [...p]);
+    const cv = $('frameCanvas'), sc = Math.min(1, 1400 / Math.max(w, h));
+    cv.width = Math.max(1, Math.round(w * sc)); cv.height = Math.max(1, Math.round(h * sc));
+    const base = document.createElement('canvas'); base.width = cv.width; base.height = cv.height;
+    base.getContext('2d').drawImage(img, 0, 0, base.width, base.height);
+    const fit = () => { const ww = $('frameWrap').clientWidth || 360; cv.style.width = `${Math.min(ww, (window.innerHeight * 0.66 * cv.width) / cv.height)}px`; };
+    fit();
+    const ctx = cv.getContext('2d');
+    const u = () => cv.width / (cv.clientWidth || cv.width);
+    const draw = () => {
+      ctx.drawImage(base, 0, 0);
+      const pts = quad.map(([x, y]) => [x * sc, y * sc]);
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, cv.width, cv.height);
+      pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
+      ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fill('evenodd'); ctx.restore();
+      ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
+      ctx.lineWidth = 3 * u(); ctx.strokeStyle = '#3ddc84'; ctx.stroke();
+      for (const [x, y] of pts) { ctx.beginPath(); ctx.arc(x, y, 14 * u(), 0, Math.PI * 2); ctx.fillStyle = 'rgba(61,220,132,.35)'; ctx.fill(); ctx.lineWidth = 3 * u(); ctx.stroke(); }
+    };
+    draw();
+    let drag = -1;
+    const pos = (e) => { const r = cv.getBoundingClientRect(); return [((e.clientX - r.left) * cv.width) / r.width / sc, ((e.clientY - r.top) * cv.height) / r.height / sc]; };
+    cv.onpointerdown = (e) => {
+      const [x, y] = pos(e); let best = -1, bd = (48 * u()) / sc;
+      quad.forEach(([qx, qy], i) => { const d = Math.hypot(qx - x, qy - y); if (d < bd) { bd = d; best = i; } });
+      if (best < 0) return;
+      drag = best; try { cv.setPointerCapture(e.pointerId); } catch { /* ignore */ } e.preventDefault();
+    };
+    cv.onpointermove = (e) => { if (drag < 0) return; const [x, y] = pos(e); quad[drag] = [Math.min(w, Math.max(0, x)), Math.min(h, Math.max(0, y))]; draw(); };
+    cv.onpointerup = cv.onpointercancel = () => { if (drag >= 0) { drag = -1; runParts(); } };
+    window.addEventListener('resize', fit);
+    const isWhole = () => quad.every((p, i) => Math.hypot(p[0] - whole[i][0], p[1] - whole[i][1]) < 2);
+    const done = (v) => { partsJob++; window.removeEventListener('resize', fit); cv.onpointerdown = cv.onpointermove = cv.onpointerup = null; resolve(v); };
+    $('frameGo').onclick = () => done(isWhole() ? { whole: true } : quad.map((p) => [...p]));
+    $('frameRetake').onclick = () => done(null);
+    $('frameReset').onclick = () => { quad = (found || whole).map((p) => [...p]); draw(); runParts(); };
+    $('frameWhole').onclick = () => { quad = whole.map((p) => [...p]); draw(); runParts(); };
+    $('frameReset').hidden = !found;
+    const box = $('frameParts'); box.hidden = true;
+    // 2: which lines look blurry or dark (measured here; Qwen looks at that part and says it in words)
+    const runParts = async () => {
+      if (!setts.parts || opt.parts === false) return;
+      const my = ++partsJob;
+      box.hidden = false; box.className = 'note'; box.textContent = T('Looking at every part of the photo…', 'בודק כל חלק בתמונה…');
+      await tick();
+      let info; try { info = lineQuality(data, w, h, isWhole() ? null : quad); } catch { box.hidden = true; return; }
+      if (my !== partsJob) return;
+      if (!info.weak.length) { box.textContent = `✓ ${T('Every part of the photo looks sharp and bright enough.', 'כל חלקי התמונה נראים חדים ומוארים מספיק.')}`; return; }
+      const say = (x) => (x.from === x.to ? T(`line ${x.from} looks ${x.why === 'dark' ? 'dark' : 'blurry'}`, `שורה ${x.from} ${x.why === 'dark' ? 'חשוכה' : 'מטושטשת'}`) : T(`lines ${x.from}–${x.to} look ${x.why === 'dark' ? 'dark' : 'blurry'}`, `שורות ${x.from}–${x.to} ${x.why === 'dark' ? 'חשוכות' : 'מטושטשות'}`));
+      box.className = 'note warn';
+      box.innerHTML = `<b></b><div class="small">${T('Photograph this part again (or the whole klaf) – or press "It\'s okay" to go on.', 'צלם שוב את החלק הזה (או את כל הקלף) – או לחץ "זה בסדר" כדי להמשיך.')}</div><div class="ai small"></div>
+        <div class="row"><button type="button" class="primary ok">✓ ${T('It\'s okay, continue', 'זה בסדר, המשך')}</button><button type="button" class="again">📷 ${T('Retake', 'צלם שוב')}</button></div>`;
+      box.querySelector('b').textContent = `⚠ ${info.weak.map(say).join(' · ')}`;
+      box.querySelector('.ok').onclick = () => $('frameGo').click();
+      box.querySelector('.again').onclick = () => $('frameRetake').click();
+      if (!(await aiOk())) return;
+      const ai = box.querySelector('.ai');
+      for (const x of info.weak.slice(0, 2)) {
+        if (my !== partsJob) return;
+        ai.textContent = thinking();
+        try { const r = await partProblem({ image: partImage(info, x.from, x.to), from: x.from, to: x.to, why: x.why }); if (my !== partsJob) return; const d = document.createElement('div'); d.textContent = `🤖 ${r.say}`; ai.before(d); } catch { break; }
+      }
+      if (my === partsJob) ai.textContent = '';
+    };
+    runParts();
+  });
+}
+
+// ---------- 15: the door / room of each mezuzah ----------
+const ROOMS = ['דלת כניסה', 'מטבח', 'סלון', 'חדר שינה', 'חדר ילדים', 'חדר עבודה', 'חדר אורחים', 'מרפסת', 'מחסן', 'משרד'];
+function itemLabel(it) {
+  if (!it) return '';
+  const extra = setts.room ? [it.room && it.room !== it.name ? it.room : '', it.mark].filter(Boolean) : [];
+  return extra.length ? `${it.name} (${extra.join(' · ')})` : it.name;
+}
+let roomSel = '';
+function showRoomBox(it) {
+  const box = $('roomBox');
+  if (!setts.room || !it) { box.hidden = true; return; }
+  box.hidden = false; roomSel = it.room || '';
+  const chips = $('roomChips'); chips.innerHTML = '';
+  const list = [...new Set([...ROOMS, ...(roomSel ? [roomSel] : [])])];
+  for (const r of [...list, T('Other…', 'אחר…')]) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = r; b.classList.toggle('on', r === roomSel);
+    b.onclick = () => {
+      let v = r;
+      if (r === T('Other…', 'אחר…')) { v = (prompt(T('Which door / room?', 'איזו דלת / חדר?'), '') || '').trim(); if (!v) return; }
+      roomSel = roomSel === v ? '' : v; showRoomBox({ ...it, room: roomSel, mark: $('roomMark').value });
+    };
+    chips.appendChild(b);
+  }
+  $('roomMark').value = it.mark || '';
+}
+async function saveRoomBox() {
+  const t = state.target;
+  if (!setts.room || !t || !t.item) return;
+  const mark = $('roomMark').value.trim();
+  if ((t.item.room || '') === roomSel && (t.item.mark || '') === mark) return;
+  const r = await C.saveItem({ ...t.item, room: roomSel, mark });
+  t.item = r; await queueRecords([], [r]);
+}
+
+// ---------- 17: jobs – which mezuzot are with me ----------
+const JOB_NAMES = { here: () => T('With me – not checked yet', 'אצלי – עוד לא נבדקה'), checked: () => T('Checked', 'נבדקה'), ready: () => T('Ready to return', 'מוכנה להחזרה'), returned: () => T('Returned', 'הוחזרה') };
+async function setJob(it, st, sync = true) {
+  const now = Date.now(), old = it.job && it.job.state !== 'returned' ? it.job : null;
+  const job = { ...(old || {}), state: st, since: st === 'here' && !old ? now : (old && old.since) || now, [`${st}At`]: now };
+  const r = await C.saveItem({ ...it, job });
+  await queueRecords([], [r]); if (sync) runSync();
+  showJobBanner();
+  return r;
+}
+const daysWith = (job) => Math.floor((Date.now() - (job.since || Date.now())) / 864e5);
+async function activeJobs() {
+  const items = (await db.all('items')).filter((i) => !i.deleted && i.job && i.job.state !== 'returned');
+  const cs = new Map((await C.customers()).map((c) => [c.uid, c]));
+  return items.map((it) => ({ it, c: cs.get(it.customerUid) })).filter((x) => x.c);
+}
+async function showJobBanner() {
+  const jobs = await activeJobs();
+  $('jobCount').textContent = jobs.length; $('jobCount').hidden = !jobs.length;
+  const late = setts.jobRemind ? jobs.filter((j) => daysWith(j.it.job) > setts.jobDays) : [];
+  const b = $('jobBanner'); b.hidden = !late.length;
+  if (late.length) {
+    b.textContent = `⏰ ${T(`${late.length} mezuzot have been with you more than ${setts.jobDays} days`, `${late.length} מזוזות אצלך יותר מ־${setts.jobDays} ימים`)}: ${[...new Set(late.map((j) => j.c.name))].slice(0, 4).join(', ')}`;
+    b.onclick = () => show('jobs');
+  }
+}
+async function openJobs() {
+  const jobs = await activeJobs();
+  const body = $('jobsBody'); body.innerHTML = '';
+  const secs = [['here', T('📥 With me – not checked yet', '📥 אצלי – עוד לא נבדקו')], ['checked', T('🔍 Checked – waiting for the result', '🔍 נבדקו – מחכות לתוצאה')], ['ready', T('✅ Ready to return', '✅ מוכנות להחזרה')]];
+  const biz = (await db.get('business')) || {};
+  for (const [st, title] of secs) {
+    const list = jobs.filter((j) => j.it.job.state === st).sort((a, b) => a.it.job.since - b.it.job.since);
+    const sec = document.createElement('div'); sec.className = 'job-sec';
+    sec.innerHTML = `<h2></h2>`; sec.querySelector('h2').textContent = `${title} (${list.length})`;
+    if (!list.length) { const p = document.createElement('p'); p.className = 'small'; p.textContent = T('None.', 'אין.'); sec.appendChild(p); }
+    for (const { it, c } of list) {
+      const d = daysWith(it.job), late = d > setts.jobDays;
+      const row = document.createElement('div'); row.className = 'job-row';
+      row.innerHTML = '<span class="who"><b></b><br><span class="small"></span></span>';
+      row.querySelector('b').textContent = `${c.name} – ${itemLabel(it)}`;
+      const sm = row.querySelector('.small');
+      sm.textContent = `${T('with me since', 'אצלי מאז')} ${dateStr(it.job.since)} · ${T(`${d} days`, `${d} ימים`)}`;
+      if (late) sm.classList.add('late');
+      const btn = (txt, fn, cls = '') => { const b = document.createElement('button'); b.type = 'button'; b.textContent = txt; if (cls) b.className = cls; b.onclick = fn; row.appendChild(b); };
+      if (st === 'here') { btn(`📷 ${T('Check now', 'בדוק עכשיו')}`, () => { state.target = { customer: c, item: it }; startCapture('check', true); }, 'primary'); btn(`✓ ${T('Checked', 'נבדקה')}`, async () => { await setJob(it, 'checked'); openJobs(); }); }
+      if (st === 'checked') btn(`✓ ${T('Ready to return', 'מוכנה להחזרה')}`, async () => { await setJob(it, 'ready'); openJobs(); }, 'primary');
+      if (st === 'ready') {
+        btn(`↩ ${T('Returned to the customer', 'הוחזרה ללקוח')}`, async () => { await setJob(it, 'returned'); openJobs(); }, 'primary');
+        if (c.phone) btn(`💬 ${T('Tell the customer', 'הודע ללקוח')}`, () => window.open(waLink(c.phone, `שלום ${c.name}, המזוזות שלך (${list.filter((x) => x.c === c).map((x) => x.it.name).join(', ')}) מוכנות ואפשר לאסוף אותן.${biz.name || biz.sofer ? `\n${[biz.sofer, biz.name].filter(Boolean).join(' – ')}` : ''}`), '_blank'));
+      }
+      btn('✕', async () => { if (confirm(T('Take it off the job list?', 'להוריד מרשימת העבודות?'))) { await setJob(it, 'returned'); openJobs(); } });
+      sec.appendChild(row);
+    }
+    body.appendChild(sec);
+  }
+  fillJobAdd();
+}
+$('jobCust').oninput = fillJobAdd;
+async function fillJobAdd() {
+  const q = $('jobCust').value.trim().toLowerCase(), box = $('jobCustItems'); box.innerHTML = '';
+  if (!q) return;
+  for (const c of (await C.customers()).filter((x) => x.name.toLowerCase().includes(q)).slice(0, 8)) {
+    const h = document.createElement('b'); h.textContent = c.name; box.appendChild(h);
+    for (const it of await C.itemsOf(c.uid)) {
+      const row = document.createElement('div'); row.className = 'job-it';
+      const on = it.job && it.job.state !== 'returned';
+      row.innerHTML = `<span></span><button type="button" ${on ? 'disabled' : ''}>${on ? JOB_NAMES[it.job.state]() : `📥 ${T('With me', 'אצלי')}`}</button>`;
+      row.querySelector('span').textContent = itemLabel(it);
+      row.querySelector('button').onclick = async () => { await setJob(it, 'here'); openJobs(); };
+      box.appendChild(row);
+    }
+    const add = document.createElement('div'); add.className = 'job-it';
+    add.innerHTML = `<input placeholder="${T('New mezuzah, e.g. Kitchen', 'מזוזה חדשה, למשל: מטבח')}"><button type="button">+ 📥</button>`;
+    add.querySelector('button').onclick = async () => { const n = add.querySelector('input').value.trim(); if (!n) return; const it = await C.saveItem({ customerUid: c.uid, name: n }); await queueRecords([], [it]); await setJob(it, 'here'); openJobs(); };
+    box.appendChild(add);
+  }
+  if (!box.children.length) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'big'; b.textContent = T(`+ New customer: ${$('jobCust').value}`, `+ לקוח חדש: ${$('jobCust').value}`);
+    b.onclick = async () => { const c = await C.saveCustomer({ name: $('jobCust').value }); await queueRecords([c], []); fillJobAdd(); };
+    box.appendChild(b);
+  }
+}
+
+// ---------- 10: an unfinished check is kept, and opened again at the same place ----------
+async function keepOpenCheck(scan, img, res, learned) {
+  try {
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    c.getContext('2d').drawImage(img, 0, 0);
+    const src = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92));
+    await db.set('openCheck', { scanUid: scan.uid, k: -1, src, scale: res.src.scale, sw: res.src.w, sh: res.src.h, spotViews: state.spotViews || [], learned: { sure: learned.sure, unsure: learned.unsure }, date: Date.now() });
+  } catch { /* too big for this device: the check itself is saved anyway */ }
+}
+let posTimer = 0;
+function markPos(k) {
+  clearTimeout(posTimer);
+  posTimer = setTimeout(async () => { const oc = await db.get('openCheck'); if (oc && state.lastScan && oc.scanUid === state.lastScan.uid) { oc.k = k; await db.set('openCheck', oc); } }, 400);
+}
+async function finishOpenCheck(scan) { const oc = await db.get('openCheck'); if (oc && (!scan || oc.scanUid === scan.uid)) await db.set('openCheck', null); }
+/** Done: the check counts as finished when every red place has an answer, or the result was saved. */
+$('reportDone').addEventListener('click', () => {
+  const scan = state.lastScan;
+  if (scan && (scan.result || (scan.issues || []).every((is) => is.answer || is.okLike))) finishOpenCheck(scan);
+});
+async function showResume() {
+  const box = $('resumeBox'); box.hidden = true;
+  const oc = await db.get('openCheck'); if (!oc) return;
+  const scan = (await db.all('scans')).find((s) => s.uid === oc.scanUid);
+  if (!scan || !scan.photo) { await db.set('openCheck', null); return; }
+  const left = (scan.issues || []).filter((is) => !is.answer && !is.okLike).length;
+  box.hidden = false;
+  box.innerHTML = `<b>▶ ${T('A check that was not finished', 'בדיקה שלא הסתיימה')}</b><div class="small"></div><div class="row"><button type="button" class="primary go">▶ ${T('Continue from the same place', 'המשך מאותו מקום')}</button><button type="button" class="end">✕ ${T('I finished it', 'סיימתי איתה')}</button></div>`;
+  box.querySelector('.small').textContent = `${scan.customerName ? `${scan.customerName} – ${scan.itemName} · ` : ''}${dateTimeStr(scan.date)} · ${oc.k >= 0 ? `${T('place', 'מקום')} ${oc.k + 1} · ` : ''}${T(`${left} places without an answer`, `${left} מקומות בלי תשובה`)}`;
+  box.querySelector('.go').onclick = () => resumeCheck(oc, scan);
+  box.querySelector('.end').onclick = async () => { await db.set('openCheck', null); box.hidden = true; };
+}
+async function resumeCheck(oc, scan) {
+  show('busy', false); $('busyMsg').textContent = T('Opening the check…', 'פותח את הבדיקה…');
+  try {
+    const bmp = await createImageBitmap(scan.photo);
+    const c = $('work'); c.width = scan.w; c.height = scan.h;
+    const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(bmp, 0, 0, scan.w, scan.h);
+    const rgba = new Uint8ClampedArray(await readPixels(ctx, 0, 0, scan.w, scan.h));
+    let srcImg = null; try { if (oc.src) srcImg = await createImageBitmap(oc.src); } catch { /* the big zoom uses the klaf picture */ }
+    const res = { ok: true, rgba, w: scan.w, h: scan.h, issues: scan.issues || [], quality: scan.quality || { warnings: [] }, stats: scan.stats, letterH: scan.letterH, boxes: [], src: srcImg ? { img: srcImg, scale: oc.scale, w: oc.sw, h: oc.sh } : null };
+    state.lastScan = scan; state.spotViews = oc.spotViews || []; state.mode = 'check'; state.compare = null;
+    state.target = null;
+    if (scan.customerUid && scan.itemUid) { const cu = await C.getCustomer(scan.customerUid), it = await C.getItem(scan.itemUid); if (cu && it) state.target = { customer: cu, item: it }; }
+    showReport(res, oc.learned || { sure: 0, unsure: 0 });
+    if (oc.k >= 0 && res.issues[oc.k]) setTimeout(() => focusIssue(oc.k), 150);
+  } catch (e) { alert(T('The check could not be opened: ', 'לא ניתן לפתוח את הבדיקה: ') + e.message); show('home', false); }
+}
+
+// ---------- 8: undo / redo (as many steps as you like) ----------
+const undoSt = [], redoSt = [];
+function pushUndo(a) { undoSt.push(a); redoSt.length = 0; showUndo(); }
+function showUndo() {
+  const any = undoSt.length || redoSt.length;
+  $('undoBtn').hidden = $('redoBtn').hidden = !any;
+  $('undoBtn').disabled = !undoSt.length; $('redoBtn').disabled = !redoSt.length;
+  $('undoBtn').title = undoSt.length ? `${T('Undo', 'ביטול')}: ${undoSt[undoSt.length - 1].label} (Ctrl+Z)` : T('Undo', 'ביטול');
+  $('redoBtn').title = redoSt.length ? `${T('Redo', 'חזרה על הפעולה')}: ${redoSt[redoSt.length - 1].label} (Ctrl+Y)` : T('Redo', 'חזרה על הפעולה');
+}
+let undoBusy = false;
+async function runUndo(redo = false) {
+  if (undoBusy) return;
+  const a = (redo ? redoSt : undoSt).pop(); if (!a) return;
+  undoBusy = true;
+  try { await (redo ? a.redo() : a.undo()); (redo ? undoSt : redoSt).push(a); toast(`${redo ? '↷' : '↶'} ${redo ? T('Done again', 'בוצע שוב') : T('Undone', 'בוטל')}: ${a.label}`); }
+  catch (e) { toast(`${T('Could not', 'לא הצליח')}: ${e.message}`); }
+  finally { undoBusy = false; showUndo(); }
+}
+$('undoBtn').onclick = () => runUndo(false);
+$('redoBtn').onclick = () => runUndo(true);
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  const k = e.key.toLowerCase();
+  if (k === 'z' && !e.shiftKey) { e.preventDefault(); runUndo(false); }
+  else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); runUndo(true); }
+});
+/** Put an answer on a place back as it was (null = no answer). */
+async function restoreAnswer(is, ans, key) {
+  const scan = state.lastScan;
+  const k = current ? current.issues.indexOf(is) : -1;
+  const li = k >= 0 ? $('issueList').children[k] : null;
+  if (ans && li) { li.querySelector('.answer input').value = ans.why || ''; await saveAnswer(is, k, ans.verdict, li, ans.why, true); return; }
+  delete is.answer;
+  // a "kosher" answer had put the letter into the library: take it out again
+  if (is._lib) { const s = (await db.all('samples')).find((x) => x.uid === is._lib.uid); if (s) await db.del('samples', s.id); if (is._lib.item) await db.put('review', is._lib.item); is._lib = null; }
+  const sv = state.spotViews && is.sv !== undefined ? state.spotViews[is.sv] : null;
+  if (sv && scan) { const rec = { uid: `${scan.uid}-${is.sv}`, label: is.label || sv.label, zoom: null, marks: [] }; await saveSpot(rec); await queueMarks(rec); spotsChanged(); }
+  await forgetKey(key);
+  if (scan) await db.put('scans', scan);
+  if (current && k >= 0) { fillIssueList(); applyCat(); drawReport(current, k); }
+  await refreshLevel();
+}
+/** Undo of "this is the letter X" in the review list: the letter goes back to the list. */
+async function unResolve(it, sample) {
+  if (sample) {
+    const s = (await db.all('samples')).find((x) => x.uid === sample.uid); if (s) await db.del('samples', s.id);
+    if (sample.spot) { const empty = { uid: sample.uid, label: sample.label, zoom: null, marks: [] }; await saveSpot(empty); await queueMarks(empty); spotsChanged(); }
+  }
+  await db.put('review', it);
+  if (!$('review').hidden) openReview();
+}
+async function markEdit(it, fn) {
+  fn(); await db.put('review', it);
+  if (reviewSel && reviewSel.it === it) { showMarkCount(); if (!$('zoomBox').hidden) drawZoom(); }
+}
+
+// ---------- 9: arrow keys move between the places (on the PC) ----------
+let selK = -1;
+document.addEventListener('keydown', (e) => {
+  if ($('report').hidden || !$('spotBox').hidden || !current || !current.issues || !current.issues.length) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || !$('whyBox').hidden || !$('askBox').hidden || e.ctrlKey || e.metaKey || e.altKey) return;
+  const ids = shownIdx(); if (!ids.length) return;
+  let at = ids.indexOf(selK);
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') at = Math.min(ids.length - 1, at + 1); // Hebrew: the next one is to the left
+  else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') at = Math.max(0, at - 1);
+  else if (e.key === 'Enter' && selK >= 0) { e.preventDefault(); openSpot(selK); return; }
+  else return;
+  e.preventDefault();
+  focusIssue(ids[at]);
+  const li = $('issueList').children[ids[at]]; if (li) li.scrollIntoView({ block: 'nearest' });
+});
+
+// ---------- 5: brightness and contrast in the big zoom ----------
+function spotFilter() {
+  const b = Number($('spotBright').value), c = Number($('spotContrast').value);
+  $('spotCanvas').style.filter = b === 1 && c === 1 ? '' : `brightness(${b}) contrast(${c})`;
+}
+$('spotBright').oninput = $('spotContrast').oninput = spotFilter;
+$('spotLightReset').onclick = () => { $('spotBright').value = 1; $('spotContrast').value = 1; spotFilter(); };
+for (const id of ['spotBright', 'spotContrast']) $(id).addEventListener('keydown', (e) => e.stopPropagation());
+
+// ---------- 7: voice read-out: place after place, waits for "next", answers questions ----------
+let voice = null;
+const SpeechOut = typeof window !== 'undefined' && 'speechSynthesis' in window;
+const heVoice = () => (SpeechOut ? speechSynthesis.getVoices().find((v) => /^(he|iw)/i.test(v.lang)) : null);
+function sayText(t) {
+  return new Promise((res) => {
+    if (!SpeechOut) { res(); return; }
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(String(t).replace(/[–-]\s*לבדוק/g, '').replace(/[()«»"]/g, ' '));
+    u.lang = 'he-IL'; const v = heVoice(); if (v) u.voice = v; u.rate = 0.95;
+    let ended = false; const end = () => { if (!ended) { ended = true; res(); } };
+    u.onend = end; u.onerror = end; setTimeout(end, 30000);
+    speechSynthesis.speak(u);
+  });
+}
+function placeWords(is, k, n) {
+  const where = [];
+  if (is.line) where.push(`שורה ${is.line}`);
+  if (is.label) where.push(`האות ${HE_LETTER[is.label] || is.label}`);
+  if (is.word) where.push(`במילה ${is.word}`);
+  const out = [`מקום ${k + 1} מתוך ${n}.`, where.length ? `${where.join(', ')}.` : '', `${is.why || ''}.`];
+  if (is.aiWhy) out.push(is.aiWhy + '.');
+  if (is.okLike) out.push('אמרת בעבר שמקום כזה כשר.');
+  if (is.answer) out.push(`כבר ענית: ${VERDICT_HE[is.answer.verdict] || ''}.`);
+  return out.filter(Boolean).join(' ');
+}
+$('voiceBtn').onclick = () => (voice ? voiceStop() : voiceStart());
+async function voiceStart() {
+  const ids = shownIdx(); if (!ids.length) return;
+  if (!SpeechOut) { $('voiceSt').textContent = T('This browser cannot speak.', 'הדפדפן הזה לא יכול לדבר.'); return; }
+  voice = { pos: Math.max(0, ids.indexOf(selK)), rec: null, busy: false };
+  $('voiceBtn').classList.add('on'); $('voiceBtn').textContent = T('⏹ Stop reading', '⏹ עצור הקראה');
+  let nb = $('voiceNext');
+  if (!nb) { nb = document.createElement('button'); nb.id = 'voiceNext'; nb.type = 'button'; nb.textContent = T('Next ←', 'הבא ←'); $('voiceBtn').after(nb); nb.onclick = () => { if (voice) { voice.pos++; voiceSay(); } }; }
+  nb.hidden = false;
+  await voiceSay();
+}
+async function voiceSay() {
+  if (!voice) return;
+  const ids = shownIdx();
+  voiceListenStop();
+  if (voice.pos >= ids.length) { await sayText('זה היה המקום האחרון.'); voiceStop(); return; }
+  const k = ids[voice.pos];
+  focusIssue(k); const li = $('issueList').children[k]; if (li) li.scrollIntoView({ block: 'nearest' });
+  $('voiceSt').textContent = `🔊 ${T('place', 'מקום')} ${k + 1}…${heVoice() ? '' : ` (${T('no Hebrew voice on this device – it may not sound clear', 'אין במכשיר הזה קול עברי – ייתכן שלא יישמע ברור')})`}`;
+  await sayText(placeWords(current.issues[k], k, current.issues.length));
+  if (!voice) return;
+  $('voiceSt').textContent = Speech ? T('Say "next", "back", "again", "kosher" / "not kosher", or ask a question', 'אמור "הבא", "חזור", "שוב", "כשר" / "פסול", או שאל שאלה') : T('Press "Next" (this browser cannot hear)', 'לחץ "הבא" (הדפדפן הזה לא שומע)');
+  voiceListen();
+}
+function voiceListen() {
+  if (!voice || !Speech || voice.busy) return;
+  const r = new Speech(); r.lang = 'he-IL'; r.continuous = false; r.interimResults = false;
+  r.onresult = (e) => { const t = ((e.results[0] || [])[0] || {}).transcript || ''; if (t.trim()) voiceHeard(t.trim()); };
+  r.onerror = (e) => { if (e.error === 'not-allowed' && voice) $('voiceSt').textContent = T('The microphone is not allowed – press "Next".', 'אין הרשאה למיקרופון – לחץ "הבא".'); };
+  r.onend = () => { if (voice && voice.rec === r && !voice.busy) { try { r.start(); } catch { /* ended */ } } };
+  voice.rec = r;
+  try { r.start(); } catch { /* not now */ }
+}
+function voiceListenStop() { if (voice && voice.rec) { const r = voice.rec; voice.rec = null; try { r.abort(); } catch { /* ignore */ } } }
+async function voiceHeard(t) {
+  if (!voice) return;
+  const w = t.replace(/[.,!?״"']/g, '').trim();
+  const k = shownIdx()[voice.pos];
+  if (/^(הבא|הבאה|הלאה|תמשיך|המשך|next)$/i.test(w)) { voice.pos++; voiceSay(); return; }
+  if (/^(חזור|הקודם|הקודמת|אחורה|back)$/i.test(w)) { voice.pos = Math.max(0, voice.pos - 1); voiceSay(); return; }
+  if (/^(שוב|עוד פעם|תחזור על זה|again)$/i.test(w)) { voiceSay(); return; }
+  if (/^(עצור|סטופ|די|stop)$/i.test(w)) { voiceStop(); return; }
+  const v = /^כשר/.test(w) ? 'kosher' : /^פסול/.test(w) ? 'pasul' : /הידור/.test(w) && w.split(' ').length <= 3 ? 'mehudar' : null;
+  voice.busy = true; voiceListenStop();
+  if (v && k !== undefined) {
+    const li = $('issueList').children[k];
+    if (li) await saveAnswer(current.issues[k], k, v, li);
+    await sayText(`נשמר: ${VERDICT_HE[v]}. אמור הבא כדי להמשיך.`);
+  } else {
+    $('voiceSt').textContent = `❓ "${t}" – ${thinking()}`;
+    if (!(await aiOk())) await sayText('Qwen לא מחובר, ולכן אי אפשר לענות על שאלות.');
+    else {
+      try {
+        const is = current.issues[k], all = await getRules(), near = rulesFor(all, is);
+        const a = await askSpot({ image: spotImage(current, is), question: t, letter: is.label || '', note: is.why || is.note, rules: [...near, ...all.filter((r) => !near.includes(r) && r.verdict !== 'style')].slice(0, 12) });
+        if (!voice) return;
+        $('voiceSt').textContent = `🤖 ${a}`;
+        await sayText(a);
+      } catch (e) { await sayText('Qwen לא הצליח לענות.'); }
+    }
+  }
+  if (!voice) return;
+  voice.busy = false; voiceListen();
+}
+function voiceStop() {
+  if (!voice) return;
+  voiceListenStop(); if (SpeechOut) speechSynthesis.cancel();
+  voice = null;
+  $('voiceBtn').classList.remove('on'); $('voiceBtn').textContent = T('🔊 Read aloud', '🔊 הקראה קולית');
+  $('voiceSt').textContent = ''; if ($('voiceNext')) $('voiceNext').hidden = true;
+}
+
+// ---------- 6: Qwen compares with the last check of the same mezuzah ----------
+async function showChanges() {
+  const box = $('aiChanges'); box.hidden = true; box.innerHTML = '';
+  const cmp = state.compare, scan = state.lastScan;
+  if (!cmp || !cmp.result.ok || !cmp.result.changes.length || !scan) return;
+  box.hidden = false;
+  box.innerHTML = `<b>🔍 ${T(`What changed since the last check (${dateStr(cmp.prev.date)})`, `מה השתנה מאז הבדיקה הקודמת (${dateStr(cmp.prev.date)})`)}</b><div class="small st"></div><div class="list"></div>`;
+  let pb, cb;
+  try { [pb, cb] = await Promise.all([createImageBitmap(cmp.prev.photo), createImageBitmap(cmp.cur.photo)]); } catch { return; }
+  const ref = parseReference(state.refText);
+  const items = cmp.result.changes.slice(0, 6);
+  const side = (b) => (b ? Math.max(b[2] - b[0], b[3] - b[1]) * 2.2 + 8 : 60);
+  const rows = items.map((ch) => {
+    const a = ch.old && ch.old.b ? cropSquare(pb, (ch.old.b[0] + ch.old.b[2]) / 2, (ch.old.b[1] + ch.old.b[3]) / 2, side(ch.old.b), 150) : cropSquare(pb, 0, 0, 1, 150);
+    const b = ch.now && ch.now.b ? cropSquare(cb, (ch.now.b[0] + ch.now.b[2]) / 2, (ch.now.b[1] + ch.now.b[3]) / 2, side(ch.now.b), 150) : cropSquare(cb, 0, 0, 1, 150);
+    const pair = pairsImage([[a, b]], 150);
+    const row = document.createElement('div'); row.className = 'chg';
+    row.innerHTML = '<img alt=""><span></span>';
+    row.querySelector('img').src = pair.toDataURL('image/jpeg', 0.85);
+    const tx = row.querySelector('span');
+    const L = ref[ch.j] ? ref[ch.j].ch : '';
+    const ai = (scan.aiChanges || [])[items.indexOf(ch)];
+    tx.textContent = ai ? `🤖 ${ai}` : ch.note;
+    if (ai && /^!/.test(ai)) { tx.textContent = `🤖 ${ai.slice(1)}`; tx.classList.add('worse'); }
+    box.querySelector('.list').appendChild(row);
+    return { ch, pair, tx, L };
+  });
+  if (scan.aiChanges || !(await aiOk())) return;
+  const out = [], st = box.querySelector('.st');
+  for (const [i, r] of rows.entries()) {
+    if (state.lastScan !== scan || $('report').hidden) return;
+    st.textContent = `🤖 ${T(`Qwen compares with last time: ${i + 1} of ${rows.length}…`, `Qwen משווה לפעם הקודמת: ${i + 1} מתוך ${rows.length}…`)}`;
+    try {
+      const a = await whatChanged({ image: jpeg64(r.pair), letter: r.L, then: dateStr(cmp.prev.date), note: r.ch.note });
+      out[i] = (a.worse ? '!' : '') + a.change;
+      r.tx.textContent = `🤖 ${a.change} · ${r.ch.note}`; r.tx.classList.toggle('worse', a.worse);
+    } catch { out[i] = ''; if (!(await aiOk())) break; }
+  }
+  st.textContent = '';
+  scan.aiChanges = out; await db.put('scans', scan); await queueScanUpdate(scan.uid, { aiChanges: out }); runSync();
+}
+
+// ---------- 13: the scribe who wrote the mezuzah, and Qwen's guess ----------
+async function scribeNames() {
+  const set = new Set((await db.get('scribes')) || []);
+  for (const s of await db.all('scans')) if (s.scribe) set.add(s.scribe);
+  return [...set].sort((a, b) => a.localeCompare(b, 'he'));
+}
+async function setScribe(scan, name) {
+  scan.scribe = String(name || '').trim().slice(0, 80);
+  await db.put('scans', scan);
+  if (scan.scribe) { const l = (await db.get('scribes')) || []; if (!l.includes(scan.scribe)) { l.push(scan.scribe); await db.set('scribes', l); } }
+  await queueScanUpdate(scan.uid, { scribe: scan.scribe }); runSync();
+}
+async function showScribeBox() {
+  const scan = state.lastScan, box = $('scribeBox');
+  box.innerHTML = '';
+  if (!scan || !current || !current.ok) return;
+  box.innerHTML = `<label class="small">✍ ${T('The scribe who wrote this mezuzah', 'הסופר שכתב את המזוזה')}: <input list="scribeList" maxlength="80" autocomplete="off"></label><datalist id="scribeList"></datalist><div class="scribe-guess small"></div>`;
+  const inp = box.querySelector('input'); inp.value = scan.scribe || ''; inp.placeholder = T('e.g. Moshe', 'למשל: משה');
+  for (const n of await scribeNames()) { const o = document.createElement('option'); o.value = n; box.querySelector('datalist').appendChild(o); }
+  inp.onchange = () => setScribe(scan, inp.value);
+  if (!scan.scribe) guessScribe(scan, box.querySelector('.scribe-guess'), inp);
+}
+async function guessScribe(scan, el, inp) {
+  if (!scan.letters || scan.letters.length < 200) return;
+  const tagged = (await db.all('scans')).filter((s) => s.scribe && s.uid !== scan.uid && s.letters && s.letters.length && s.photo);
+  if (!tagged.length) return;
+  const by = {};
+  for (const s of tagged) {
+    const r = similarity(s.letters, scan.letters);
+    if (r.score === null || r.score > 0.93) continue; // that alike is a printed copy, not a hand
+    if (!by[s.scribe] || r.score > by[s.scribe].score) by[s.scribe] = { score: r.score, scan: s };
+  }
+  const list = Object.entries(by).sort((a, b) => b[1].score - a[1].score);
+  if (!list.length) return;
+  const [name, best] = list[0], second = list[1] ? list[1][1].score : 0;
+  if (best.score < 0.5 || (list.length > 1 && best.score - second < 0.03) || scan.scribeNo === name) return;
+  el.innerHTML = `<span class="t"></span> <span class="q"></span><div class="row"><button type="button" class="primary yes"></button><button type="button" class="no">${T('No', 'לא')}</button></div>`;
+  el.querySelector('.t').textContent = `🤖 ${T(`Maybe ${name}'s handwriting (letters ${Math.round(best.score * 100)}% alike with a mezuzah you tagged). Only a guess.`, `אולי כתב היד של ${name} (האותיות דומות ב־${Math.round(best.score * 100)}% למזוזה שתייגת). זה רק ניחוש.`)}`;
+  el.querySelector('.yes').textContent = T(`✓ Yes, it is ${name}`, `✓ כן, זה ${name}`);
+  el.querySelector('.yes').onclick = async () => { inp.value = name; await setScribe(scan, name); el.innerHTML = ''; };
+  el.querySelector('.no').onclick = async () => { scan.scribeNo = name; await db.put('scans', scan); el.innerHTML = ''; };
+  if (!(await aiOk())) return;
+  // Qwen looks at the same letters side by side
+  try {
+    const ref = parseReference(state.refText);
+    const [ob, nb] = await Promise.all([createImageBitmap(best.scan.photo), createImageBitmap(scan.photo)]);
+    const oBy = new Map(best.scan.letters.map((l) => [l.j, l]));
+    const want = ['ש', 'א', 'צ', 'ל', 'ק', 'ט', 'ג', 'ם'];
+    const pairs = [], used = new Set();
+    for (const l of scan.letters) {
+      const o = oBy.get(l.j), ch = ref[l.j] && ref[l.j].ch;
+      if (!o || !want.includes(ch) || used.has(ch)) continue;
+      used.add(ch);
+      const sq = (bmp, b) => cropSquare(bmp, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, Math.max(b[2] - b[0], b[3] - b[1]) * 1.5 + 6, 120);
+      pairs.push([sq(ob, o.b), sq(nb, l.b)]);
+      if (pairs.length >= 4) break;
+    }
+    if (pairs.length < 2) return;
+    const q = el.querySelector('.q'); q.textContent = thinking();
+    const r = await sameHand({ image: jpeg64(pairsImage(pairs, 120)), scribe: name });
+    q.textContent = `· Qwen: ${r.same === 'yes' ? T('looks like the same hand', 'נראה כמו אותה יד') : r.same === 'no' ? T('looks like a different hand', 'נראה כמו יד אחרת') : T('not sure', 'לא בטוח')} – ${r.why}`;
+  } catch { /* the number above is enough */ }
+}
+
+// ---------- 3: spot check after a fix (before / after of one place) ----------
+let sf = null;
+$('spotFixBtn').onclick = () => show('spotfix');
+async function openSpotFix() {
+  const scans = (await db.all('scans')).filter((s) => s.mode !== 'learn' && s.photo && (s.issues || []).length).reverse();
+  const sel = $('sfScan'); sel.innerHTML = '';
+  $('sfStep2').hidden = $('sfStep3').hidden = $('sfResult').hidden = true;
+  if (!scans.length) { $('sfPlaces').innerHTML = `<p class="small">${T('There is no check with marked places yet. Check a mezuzah first.', 'עוד אין בדיקה עם מקומות מסומנים. בדוק קודם מזוזה.')}</p>`; return; }
+  for (const s of scans) { const o = document.createElement('option'); o.value = s.uid; o.textContent = `${dateTimeStr(s.date)} — ${s.customerName ? `${s.customerName} – ${s.itemName}` : T('no customer', 'בלי לקוח')}`; sel.appendChild(o); }
+  sel.value = state.lastScan && scans.some((s) => s.uid === state.lastScan.uid) ? state.lastScan.uid : scans[0].uid;
+  sel.onchange = () => sfPick(sel.value);
+  await sfPick(sel.value);
+}
+async function sfPick(uid) {
+  const scan = (await db.all('scans')).find((s) => s.uid === uid); if (!scan) return;
+  const bmp = await createImageBitmap(scan.photo);
+  sf = { scan, bmp, is: null, after: null };
+  $('sfStep2').hidden = $('sfStep3').hidden = $('sfResult').hidden = true;
+  const box = $('sfPlaces'); box.innerHTML = '';
+  const lh = scan.letterH || 40;
+  const rank = (is) => (is.answer ? (is.answer.verdict === 'pasul' ? 0 : is.answer.verdict === 'mehudar' ? 1 : 3) : 2);
+  const list = scan.issues.map((is, k) => ({ is, k })).sort((a, b) => rank(a.is) - rank(b.is) || a.k - b.k);
+  for (const { is, k } of list) {
+    const b = document.createElement('button'); b.type = 'button';
+    const cv = cropSquare(bmp, is.px ?? is.x, is.py ?? is.y, lh * 3.2, 96);
+    const sp = document.createElement('span');
+    sp.textContent = `${T('Place', 'מקום')} ${k + 1}${is.label ? ` · ${is.label}` : ''}${is.answer ? ` · ${VERDICT_HE[is.answer.verdict]}` : ''}${is.fix ? ' · ✓' : ''}`;
+    b.append(cv, sp);
+    b.onclick = () => { sf.is = is; sf.k = k; for (const x of box.children) x.classList.toggle('sel', x === b); $('sfStep2').hidden = false; $('sfResult').hidden = true; $('sfStep3').hidden = true; $('sfStep2').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    box.appendChild(b);
+  }
+}
+for (const id of ['sfCam', 'sfFile']) {
+  $(id).onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f || !sf || !sf.is) return;
+    try { const doc = await openImageFile(f); const img = await doc.page(0); sfAfter(img); } catch (err) { alert(err.message); }
+  };
+}
+/** The letter height in a close photo: the usual height of the ink pieces. */
+function guessLetterH(img) {
+  const S = 700, k = Math.min(1, S / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return usualLetterH(c) / k;
+}
+function sfAfter(img) {
+  sf.after = { img, cx: img.width / 2, cy: img.height / 2, lh: guessLetterH(img) };
+  $('sfSize').value = 1;
+  $('sfStep3').hidden = false;
+  const cv = $('sfAfter'), sc = Math.min(1, 1000 / Math.max(img.width, img.height));
+  cv.width = Math.round(img.width * sc); cv.height = Math.round(img.height * sc);
+  sf.after.sc = sc;
+  sfDrawAfter();
+  cv.onclick = (e) => { const r = cv.getBoundingClientRect(); sf.after.cx = ((e.clientX - r.left) / r.width) * img.width; sf.after.cy = ((e.clientY - r.top) / r.height) * img.height; sfDrawAfter(); sfCompare(); };
+  sfCompare();
+}
+$('sfSize').oninput = () => { if (sf && sf.after) { sfDrawAfter(); clearTimeout(sfAfter.t); sfAfter.t = setTimeout(sfCompare, 400); } };
+const sfSide = () => sf.after.lh * 3.2 * Number($('sfSize').value);
+function sfDrawAfter() {
+  const a = sf.after, cv = $('sfAfter'), x = cv.getContext('2d');
+  x.drawImage(a.img, 0, 0, cv.width, cv.height);
+  const s = sfSide() * a.sc;
+  x.lineWidth = Math.max(2, cv.width / 300); x.strokeStyle = '#3ddc84';
+  x.strokeRect(a.cx * a.sc - s / 2, a.cy * a.sc - s / 2, s, s);
+}
+async function sfCompare() {
+  const { scan, bmp, is, after } = sf; if (!is || !after) return;
+  const lh = scan.letterH || 40;
+  const B = cropSquare(bmp, is.px ?? is.x, is.py ?? is.y, lh * 3.2, 240);
+  const A = cropSquare(after.img, after.cx, after.cy, sfSide(), 240);
+  $('sfBeforeCv').getContext('2d').drawImage(B, 0, 0); $('sfAfterCv').getContext('2d').drawImage(A, 0, 0);
+  const ib = letterInfo(B, 75), ia = letterInfo(A, 75);
+  const alike = shapeAlike(ib.mask, ia.mask);
+  const desc = (i) => (i.parts === 0 ? T('no letter found', 'לא נמצאה אות') : `${i.parts === 1 ? T('one piece', 'בחלק אחד') : T(`${i.parts} pieces`, `ב־${i.parts} חלקים`)}${i.joined ? T(', joined to a letter next to it', ', מחוברת לאות שלידה') : ''}`);
+  const good = ia.parts === 1 && !ia.joined;
+  const facts = `${T('Before', 'לפני')}: ${desc(ib)} · ${T('After', 'אחרי')}: ${desc(ia)}${alike !== null ? ` · ${T('shape', 'הצורה')} ${Math.round(alike * 100)}% ${T('like before', 'כמו לפני')}` : ''}`;
+  $('sfResult').hidden = false;
+  $('sfFacts').innerHTML = `<b></b><div class="small"></div><div class="small">${T('Only a help from the photo – you decide.', 'זו רק עזרה לפי התמונה – ההחלטה שלך.')}</div>`;
+  $('sfFacts').querySelector('b').textContent = good ? `✓ ${T('The letter looks whole and apart now', 'האות נראית עכשיו שלמה ונפרדת')}` : `⚠ ${T('Look again: the letter still looks', 'כדאי לבדוק שוב: האות עדיין נראית')} ${desc(ia)}`;
+  $('sfFacts').querySelector('.small').textContent = facts;
+  $('sfFacts').className = `note ${good ? '' : 'warn'}`;
+  sf.result = { date: Date.now(), good, facts, img: jpeg64(cropSquare(A, 120, 120, 240, 120)) };
+  const out = $('sfAi'); out.hidden = true;
+  const my = (sfCompare.n = (sfCompare.n || 0) + 1);
+  if (!(await aiOk())) return;
+  out.hidden = false; out.textContent = thinking();
+  try {
+    const r = await fixLooksGood({ image: jpeg64(pairsImage([[B, A]], 240)), letter: is.label || '', problem: is.why || is.note, facts });
+    if (my !== sfCompare.n) return;
+    out.textContent = `🤖 ${r.good === 'yes' ? T('Looks good now', 'נראית טובה עכשיו') : r.good === 'no' ? T('Still a problem', 'עדיין יש בעיה') : T('Not sure', 'לא בטוח')}: ${r.say}`;
+    sf.result.ai = r.say; sf.result.aiGood = r.good;
+  } catch (e) { if (my === sfCompare.n) out.textContent = qwenErr(e); }
+}
+$('sfSave').onclick = async () => {
+  if (!sf || !sf.is || !sf.result) return;
+  sf.is.fix = sf.result;
+  await db.put('scans', sf.scan); await queueScanUpdate(sf.scan.uid, { issues: sf.scan.issues }); runSync();
+  $('sfMsg').textContent = T('Saved with the check ✓', 'נשמר עם הבדיקה ✓');
+};
+$('sfAgain').onclick = () => $('sfCam').click();
+
+// ---------- 4: light-through check ----------
+$('lightBtn').onclick = () => show('light');
+function openLight() { /* the last result stays on the screen */ }
+for (const id of ['lightCam', 'lightFile']) {
+  $(id).onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) lightProcess(f); };
+}
+async function lightProcess(f) {
+  show('busy', false); $('busyMsg').textContent = T('Opening the photo…', 'פותח את התמונה…');
+  let img;
+  try { img = await (await openImageFile(f)).page(0); } catch (err) { alert(err.message); show('light', false); return; }
+  const scale = Math.min(1, 3000 / Math.max(img.width, img.height));
+  const w = Math.round(img.width * scale), h = Math.round(img.height * scale);
+  const c = $('work'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0, w, h);
+  const data = await readPixels(ctx, 0, 0, w, h);
+  const quad = await chooseFrame(img, data, w, h, { parts: false });
+  if (!quad) { show('light', false); return; }
+  show('busy', false); $('busyMsg').textContent = T('Looking for light coming through…', 'מחפש אור שעובר דרך הקלף…');
+  await tick();
+  const k = warpQuad(data, w, h, quad.whole ? [[0, 0], [w, 0], [w, h], [0, h]] : quad, 2400);
+  const r = findLightSpots(k.rgba, k.w, k.h);
+  show('light', false);
+  drawLight(k, r);
+}
+function drawLight(k, r) {
+  $('lightRes').hidden = false;
+  const cv = $('lightCanvas'); cv.width = k.w; cv.height = k.h;
+  const x = cv.getContext('2d'); x.putImageData(new ImageData(k.rgba, k.w, k.h), 0, 0);
+  const base = document.createElement('canvas'); base.width = k.w; base.height = k.h; base.getContext('2d').putImageData(new ImageData(k.rgba, k.w, k.h), 0, 0);
+  const lw = Math.max(2, k.w / 400);
+  r.spots.forEach((s, i) => {
+    x.lineWidth = lw; x.strokeStyle = s.inInk ? '#e00000' : '#ff9800';
+    x.beginPath(); x.arc(s.x, s.y, s.r * 1.2, 0, Math.PI * 2); x.stroke();
+    x.font = `bold ${Math.max(14, k.w / 70)}px system-ui`; x.fillStyle = x.strokeStyle; x.fillText(String(i + 1), s.x + s.r * 1.3, s.y - s.r * 1.3);
+  });
+  const nInk = r.spots.filter((s) => s.inInk).length, nKlaf = r.spots.length - nInk;
+  const sum = $('lightSum');
+  sum.className = `note ${r.tooBright || nInk ? 'warn' : ''}`;
+  sum.textContent = r.tooBright
+    ? T('The klaf is all white in the photo, so a hole cannot be seen. Move the light a little further away (or turn it lower) and photograph again.', 'הקלף כולו לבן בתמונה, ולכן אי אפשר לראות חור. הרחק מעט את האור (או הנמך אותו) וצלם שוב.')
+    : r.spots.length ? T(`${nInk} bright dots in or touching a letter (red) and ${nKlaf} in the klaf (orange). Look at each one – a bright dot can also be a reflection.`, `${nInk} נקודות אור בתוך אות או נוגעות בה (אדום), ו־${nKlaf} בקלף עצמו (כתום). הסתכל על כל אחת – נקודה בהירה יכולה להיות גם השתקפות.`)
+      : T('No dots of light were found. Holes smaller than the photo can show may still be there – the sofer checks.', 'לא נמצאו נקודות אור. חורים קטנים ממה שהתמונה יכולה להראות עדיין יכולים להיות – הסופר בודק.');
+  const list = $('lightList'); list.innerHTML = '';
+  r.spots.forEach((s, i) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = s.inInk ? 'ink' : 'klaf';
+    const crop = (S) => { const c = cropSquare(base, s.x, s.y, r.letterH * 3, S); const cx = c.getContext('2d'); cx.strokeStyle = b.className === 'ink' ? '#e00000' : '#ff9800'; cx.lineWidth = 2; cx.beginPath(); cx.arc(S / 2, S / 2, Math.max(6, (s.r * 1.2 * S) / (r.letterH * 3)), 0, Math.PI * 2); cx.stroke(); return c; };
+    const sp = document.createElement('span'); sp.textContent = `${i + 1} · ${s.inInk ? T('in a letter', 'בתוך אות') : T('in the klaf', 'בקלף')}`;
+    b.append(crop(130), sp);
+    b.onclick = () => { const big = b.classList.toggle('big-on'); b.firstChild.replaceWith(crop(big ? 360 : 130)); b.firstChild.style.width = big ? 'min(90vw, 360px)' : ''; b.firstChild.style.height = big ? 'auto' : ''; b.style.gridColumn = big ? '1 / -1' : ''; };
+    list.appendChild(b);
+  });
+}
+
+// ---------- 11 + 12: every rule Qwen learned (read, fix, delete), and what it does not know well yet ----------
+async function openRules() { await showWeak($('weakBox')); await fillRules(); }
+$('rulesFilter').oninput = () => fillRules();
+async function weakLetters() {
+  const counts = await db.labelCounts(), rules = await getRules(), st = (await db.get('aiGuessStats')) || {};
+  return LETTERS.map((L) => {
+    const n = counts[L] || 0, nr = rules.filter((r) => r.letters.includes(L)).length, g = st[L] || { n: 0, wrong: 0 };
+    const why = [];
+    if (n < 20) why.push(T(`only ${n} examples in the library`, n ? `רק ${n} דוגמאות בספרייה` : 'אין דוגמאות בספרייה'));
+    if (g.n >= 2 && g.wrong / g.n > 0.25) why.push(T(`I was wrong on ${g.wrong} of ${g.n}`, `טעיתי ב־${g.wrong} מתוך ${g.n}`));
+    if (!nr) why.push(T('no rule about it yet', 'עוד אין לי כלל עליה'));
+    const score = (n < 20 ? (20 - n) / 20 : 0) * 2 + (g.n ? (g.wrong / g.n) * 2.5 : 0) + (nr ? 0 : 0.3);
+    return { L, score, why };
+  }).filter((x) => x.score > 0.35).sort((a, b) => b.score - a.score);
+}
+async function showWeak(box) {
+  const list = await weakLetters();
+  box.innerHTML = `<b>🤖 ${T('Qwen: letters I do not know well yet', 'Qwen: אותיות שאני עוד לא מכיר טוב')}</b>`;
+  if (!list.length) { box.innerHTML += `<div class="small">✓ ${T('I have enough examples of every letter.', 'יש לי מספיק דוגמאות מכל אות.')}</div>`; return; }
+  const ul = document.createElement('ul'); ul.className = 'weak-list';
+  for (const x of list.slice(0, 8)) { const li = document.createElement('li'); li.textContent = `${x.L} – ${x.why.join(' · ')}`; ul.appendChild(li); }
+  box.appendChild(ul);
+  const p = document.createElement('div'); p.className = 'small';
+  p.textContent = T('To teach me: photograph more mezuzot ("Learn from a mezuzah"), confirm letters in "Review unsure letters", and explain your answers on places with these letters.', 'כדי ללמד אותי: צלם עוד מזוזות ("למידה ממזוזה"), אשר אותיות ב"אותיות לבדיקה", והסבר את התשובות שלך על מקומות עם האותיות האלה.');
+  box.appendChild(p);
+}
+async function fillRules() {
+  const q = $('rulesFilter').value.trim();
+  const all = (await getRules()).slice().reverse();
+  const rules = q ? all.filter((r) => `${r.rule} ${r.lookAt || ''} ${(r.letters || []).join(' ')} ${(r.from && r.from.why) || ''}`.includes(q)) : all;
+  const box = $('rulesList'); box.innerHTML = '';
+  if (!rules.length) box.innerHTML = `<p class="small">${all.length ? T('No rule matches.', 'אין כלל שמתאים.') : T('No rules yet. Explain an answer on a marked place (typing or 🎤) and Qwen will make a rule of it.', 'עוד אין כללים. הסבר תשובה על מקום מסומן (בהקלדה או ב־🎤) ו־Qwen יהפוך אותה לכלל.')}</p>`;
+  for (const r of rules) {
+    const d = document.createElement('div');
+    d.innerHTML = `${r.img ? '<img alt="">' : ''}<textarea rows="2" class="rt" dir="rtl"></textarea>
+      <div class="r-row"><label class="small">${T('Answer', 'תשובה')} <select class="rv"><option value="kosher">${T('kosher', 'כשר')}</option><option value="pasul">${T('not kosher', 'פסול')}</option><option value="mehudar">${T('mehudar', 'הידור')}</option><option value="style">${T('ktav', 'כתב')}</option></select></label>
+      <label class="small">${T('Letters', 'אותיות')} <input class="rl" dir="rtl"></label><label class="small">${T('Look at', 'על מה להסתכל')} <input class="rk" dir="rtl"></label></div>
+      <div class="small from"></div><div class="row"><button type="button" class="primary sv">💾 ${T('Save', 'שמור')}</button><button type="button" class="danger dl">🗑 ${T('Delete', 'מחק')}</button></div>`;
+    if (r.img) d.querySelector('img').src = `data:image/jpeg;base64,${r.img}`;
+    d.querySelector('.rt').value = r.rule; d.querySelector('.rv').value = r.verdict; d.querySelector('.rl').value = (r.letters || []).join(' '); d.querySelector('.rk').value = r.lookAt || '';
+    d.querySelector('.from').textContent = `${T('From your words', 'מהמילים שלך')}: "${(r.from && r.from.why) || ''}" · ${dateStr(r.date)}${r.edited ? ` · ${T('fixed by you', 'תוקן על ידך')} ${dateStr(r.edited)}` : ''}`;
+    d.querySelector('.sv').onclick = async () => {
+      const before = { rule: r.rule, verdict: r.verdict, letters: r.letters, lookAt: r.lookAt };
+      const patch = { rule: d.querySelector('.rt').value.trim().slice(0, 300), verdict: d.querySelector('.rv').value, letters: [...new Set([...d.querySelector('.rl').value].filter((c) => c >= 'א' && c <= 'ת'))], lookAt: d.querySelector('.rk').value.trim().slice(0, 200) };
+      if (patch.rule.length < 3) { alert(T('The rule is empty.', 'הכלל ריק.')); return; }
+      await updateRule(r.id, patch);
+      pushUndo({ label: T('rule fix', 'תיקון כלל'), undo: async () => { await updateRule(r.id, before); if (!$('rules').hidden) fillRules(); }, redo: async () => { await updateRule(r.id, patch); if (!$('rules').hidden) fillRules(); } });
+      toast(`📏 ${T('Rule saved', 'הכלל נשמר')}`); showAiLine(); fillRules();
+    };
+    d.querySelector('.dl').onclick = async () => {
+      if (!confirm(T('Delete this rule?', 'למחוק את הכלל?'))) return;
+      await deleteRule(r.id);
+      pushUndo({ label: T('deleted rule', 'מחיקת כלל'), undo: async () => { await mergeRules([r]); if (!$('rules').hidden) fillRules(); }, redo: async () => { await deleteRule(r.id); if (!$('rules').hidden) fillRules(); } });
+      showAiLine(); fillRules();
+    };
+    box.appendChild(d);
+  }
+}
+
+// ---------- 14: the student page (opened from Settings) ----------
+let stQs = [], stI = 0, stScore = { right: 0, all: 0 };
+$('studentGo').onclick = () => show('student');
+async function openStudent() {
+  const qs = [];
+  for (const r of await allSpotRecords()) {
+    if (!r.zoom) continue;
+    r.marks.forEach((m, i) => qs.push({ view: r.zoom, mark: m, label: r.label, answer: m.kind === 'good' ? 'kosher' : m.kind === 'mehudar' ? 'mehudar' : 'pasul', note: m.note || '', key: `${r.uid}:${i}` }));
+  }
+  for (const it of await db.all('review', 80)) qs.push({ view: it.zoom || it.view, mark: null, label: it.guess || null, answer: null, key: `rev:${it.id}`, unsure: true });
+  for (let i = qs.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [qs[i], qs[j]] = [qs[j], qs[i]]; }
+  // the places with a known answer first
+  stQs = [...qs.filter((x) => x.answer), ...qs.filter((x) => !x.answer)]; stI = 0; stScore = { right: 0, all: 0 };
+  stShow();
+}
+function stPaint(cv, qq) {
+  paintMarks(cv, qq.view, []);
+  if (!qq.mark) return;
+  const W = cv.width, x = cv.getContext('2d');
+  x.lineWidth = Math.max(3, W / 90); x.strokeStyle = '#1565c0';
+  x.beginPath(); x.arc(qq.mark.u * W, qq.mark.v * W, qq.mark.r * W, 0, Math.PI * 2); x.stroke();
+}
+function stShow() {
+  $('stScore').textContent = stScore.all ? T(`${stScore.right} right of ${stScore.all}`, `${stScore.right} נכונות מתוך ${stScore.all}`) : '';
+  $('stAns').hidden = $('stAi').hidden = $('stExplain').hidden = true;
+  const btns = $('stBtns'); btns.innerHTML = '';
+  if (!stQs.length) { $('stQ').textContent = T('No questions yet: answer places in your checks (kosher / not kosher / mehudar) or mark places on letters, and they appear here.', 'עוד אין שאלות: ענה על מקומות בבדיקות (כשר / פסול / הידור) או סמן מקומות באותיות, והם יופיעו כאן.'); $('stCanvas').hidden = true; return; }
+  $('stCanvas').hidden = false;
+  const qq = stQs[stI % stQs.length];
+  stPaint($('stCanvas'), qq);
+  $('stQ').textContent = qq.unsure ? T(`The app was not sure about this letter${qq.label ? ` (it thought ${qq.label})` : ''}. Is it kosher?`, `האפליקציה לא הייתה בטוחה באות הזאת${qq.label ? ` (חשבה: ${qq.label})` : ''}. האם היא כשרה?`)
+    : T(`The letter ${qq.label || ''}: the place in the blue circle – kosher or not?`, `האות ${qq.label || ''}: המקום בעיגול הכחול – כשר או לא?`);
+  for (const [v, txt] of [['kosher', T('✓ Kosher', '✓ כשר')], ['pasul', T('✗ Not kosher', '✗ פסול')], ['mehudar', T('★ Mehudar problem', '★ בעיית הידור')], ['?', T('I don\'t know', 'לא יודע')]]) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = txt;
+    b.onclick = () => {
+      for (const x of btns.children) x.disabled = true;
+      const a = $('stAns'); a.hidden = false;
+      if (qq.answer) {
+        if (v !== '?') { stScore.all++; if (v === qq.answer) stScore.right++; }
+        a.className = `note ${v === qq.answer ? '' : 'warn'}`;
+        a.textContent = `${v === qq.answer ? T('✓ Right!', '✓ נכון!') : v === '?' ? '' : T('✗ Not quite.', '✗ לא בדיוק.')} ${T('The sofer answered', 'הסופר ענה')}: ${VERDICT_HE[qq.answer]}${qq.note ? ` – "${qq.note}"` : ''}`;
+      } else { a.className = 'note'; a.textContent = T('The sofer has not answered this letter yet.', 'הסופר עוד לא ענה על האות הזאת.'); }
+      $('stScore').textContent = stScore.all ? T(`${stScore.right} right of ${stScore.all}`, `${stScore.right} נכונות מתוך ${stScore.all}`) : '';
+      $('stExplain').hidden = false;
+    };
+    btns.appendChild(b);
+  }
+}
+$('stNext').onclick = () => { stI++; stShow(); };
+$('stExplain').onclick = async () => {
+  const qq = stQs[stI % stQs.length], out = $('stAi'); out.hidden = false;
+  const cache = (await db.get('studentAi')) || {};
+  if (cache[qq.key]) { out.textContent = `🤖 ${cache[qq.key]}`; return; }
+  if (!(await aiOk())) { out.textContent = T('Qwen is not connected.', 'Qwen לא מחובר.'); return; }
+  out.textContent = thinking(); $('stExplain').disabled = true;
+  try {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256; stPaint(cv, qq);
+    const rules = (await getRules()).filter((r) => r.verdict !== 'style' && (!r.letters.length || (qq.label && r.letters.includes(qq.label))));
+    const a = await teachStudent({ image: jpeg64(cv), letter: qq.label || '', answer: qq.answer ? VERDICT_HE[qq.answer] : '', note: qq.note, rules });
+    out.textContent = `🤖 ${a}`;
+    cache[qq.key] = a; await db.set('studentAi', cache);
+  } catch (e) { out.textContent = qwenErr(e); }
+  finally { $('stExplain').disabled = false; }
+};
+
+// ---------- 20: statistics ----------
+async function openStats() {
+  const body = $('statsBody'); body.innerHTML = `<p class="small">${T('Counting…', 'סופר…')}</p>`;
+  const local = await db.all('scans');
+  const by = new Map(local.map((s) => [s.uid, s]));
+  try { for (const s of (await (await pcRequest('/api/scans', { timeout: 8000 })).json()) || []) if (!by.has(s.uid)) by.set(s.uid, s); } catch { /* only this device */ }
+  const all = [...by.values()].filter((s) => s.mode !== 'learn' && s.stats);
+  const now = new Date(), m0 = new Date(now.getFullYear(), now.getMonth(), 1).getTime(), m1 = new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime(), y0 = new Date(now.getFullYear(), 0, 1).getTime();
+  const cnt = (a, b = Infinity) => all.filter((s) => s.date >= a && s.date < b).length;
+  const months = [];
+  for (let i = 5; i >= 0; i--) { const a = new Date(now.getFullYear(), now.getMonth() - i, 1), b = new Date(now.getFullYear(), now.getMonth() - i + 1, 1); months.push([a.toLocaleDateString('he-IL', { month: 'long' }), cnt(a.getTime(), b.getTime())]); }
+  const kinds = {}, pasulKinds = {}, letters = {}, verdicts = {};
+  for (const s of local) for (const is of s.issues || []) {
+    const c = catOf(is); kinds[c] = (kinds[c] || 0) + 1;
+    if (is.answer && is.answer.verdict !== 'kosher') { pasulKinds[c] = (pasulKinds[c] || 0) + 1; if (is.label) letters[is.label] = (letters[is.label] || 0) + 1; }
+  }
+  for (const s of all) { const v = (s.result && s.result.verdict) || s.verdict; if (v) verdicts[v] = (verdicts[v] || 0) + 1; }
+  const catName = (id) => { const c = [...CATS, ['other', [], 'other', 'אחר']].find((x) => x[0] === id); return c ? T(c[2], c[3]) : id; };
+  const bars = (obj, name, n = 6) => { const e = Object.entries(obj).sort((a, b) => b[1] - a[1]).slice(0, n); const mx = Math.max(1, ...e.map((x) => x[1])); return e.length ? `<div class="bars">${e.map(([k, v]) => `<div class="bar"><span>${escapeHtml(name(k))}</span><i style="width:${Math.round((v / mx) * 55)}%"></i><b>${v}</b></div>`).join('')}</div>` : `<p class="small">${T('None yet.', 'עוד אין.')}</p>`; };
+  let money = '';
+  if (setts.prices) { const sum = (a) => all.filter((s) => s.receipt && s.receipt.date >= a).reduce((t, s) => t + (s.receipt.total || 0), 0); money = `<div><b>₪${sum(m0)}</b>${T('receipts this month', 'קבלות החודש')}</div>`; }
+  const mx = Math.max(1, ...months.map((m) => m[1]));
+  body.innerHTML = `<div class="stats-grid"><div><b>${cnt(m0)}</b>${T('mezuzot checked this month', 'מזוזות נבדקו החודש')}</div><div><b>${cnt(m1, m0)}</b>${T('last month', 'בחודש שעבר')}</div><div><b>${cnt(y0)}</b>${T('this year', 'השנה')}</div><div><b>${all.length}</b>${T('in all', 'בסך הכול')}</div><div><b>${(await C.customers()).length}</b>${T('customers', 'לקוחות')}</div>${money}</div>
+    <h2>${T('Checks by month', 'בדיקות לפי חודש')}</h2><div class="bars">${months.map(([k, v]) => `<div class="bar"><span>${k}</span><i style="width:${Math.round((v / mx) * 55)}%"></i><b>${v}</b></div>`).join('')}</div>
+    <h2>${T('Most common problems you answered (not kosher / mehudar)', 'הבעיות הנפוצות שענית עליהן (פסול / הידור)')}</h2>${bars(pasulKinds, catName)}
+    <h2>${T('Letters with the most problems', 'האותיות עם הכי הרבה בעיות')}</h2>${bars(letters, (x) => x)}
+    <h2>${T('Places the app marked, by kind', 'מקומות שהאפליקציה סימנה, לפי סוג')}</h2>${bars(kinds, catName)}
+    <h2>${T('Results', 'תוצאות')}</h2>${bars(verdicts, (id) => { const v = VERDICTS.find((x) => x.id === id); return v ? T(v.en, v.he) : id; })}
+    <p class="small">${T(`The kinds of problems are counted from the ${local.length} checks kept on this device; the numbers of checks include the PC.`, `סוגי הבעיות נספרים מ־${local.length} הבדיקות ששמורות במכשיר הזה; מספרי הבדיקות כוללים גם את המחשב.`)}</p>`;
+}
+
+// ---------- 16: send the summary with the photo: WhatsApp, email or printer ----------
+async function summaryFile() {
+  const scan = state.lastScan;
+  if (!scan || !scan.photo || !$('sumPhoto').checked) return null;
+  return new File([scan.photo], `mezuzah-${plainDate(scan.date).replace(/[^\d]+/g, '-')}.jpg`, { type: 'image/jpeg' });
+}
+async function shareFile(text, file, title) {
+  if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], text, title }); return 'ok'; } catch (e) { if (e && e.name === 'AbortError') return 'abort'; }
+  }
+  return null;
+}
+function downloadFile(file) { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); }
+async function copyImage(file) {
+  try {
+    const bmp = await createImageBitmap(file); const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height; c.getContext('2d').drawImage(bmp, 0, 0);
+    const png = await new Promise((r) => c.toBlob(r, 'image/png'));
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]); return true;
+  } catch { return false; }
+}
+async function sumCustomer() { const scan = state.lastScan; return scan && scan.customerUid ? C.getCustomer(scan.customerUid) : null; }
+$('sumWa').onclick = async () => {
+  const text = $('sumText').value, file = await summaryFile(), c = await sumCustomer();
+  if (await shareFile(text, file, T('Mezuzah check', 'בדיקת מזוזה'))) return; // the phone: choose WhatsApp in the list
+  if (file) $('sumMsg').textContent = (await copyImage(file)) ? T('The photo was copied – in the WhatsApp chat press Ctrl+V to paste it.', 'התמונה הועתקה – בצ׳אט של וואטסאפ לחץ Ctrl+V כדי להדביק אותה.') : (downloadFile(file), T('The photo was downloaded – attach it in WhatsApp (📎).', 'התמונה הורדה – צרף אותה בוואטסאפ (📎).'));
+  window.open(c && c.phone ? waLink(c.phone, text) : `https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+};
+$('sumMail').onclick = async () => {
+  const text = $('sumText').value, file = await summaryFile(), c = await sumCustomer(), scan = state.lastScan;
+  const subject = `${T('Mezuzah check', 'בדיקת מזוזה')}${scan && scan.itemName ? ` – ${scan.itemName}` : ''} · ${plainDate(scan ? scan.date : Date.now())}`;
+  if (await shareFile(text, file, subject)) return;
+  if (file) { downloadFile(file); $('sumMsg').textContent = T('The photo was downloaded – attach it to the email (📎).', 'התמונה הורדה – צרף אותה למייל (📎).'); }
+  location.href = `mailto:${encodeURIComponent((c && c.email) || '')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`;
+};
+$('sumPrint').onclick = async () => {
+  const file = await summaryFile();
+  const w = window.open('', '_blank'); if (!w) return;
+  const src = file ? URL.createObjectURL(file) : '';
+  w.document.write(`<!doctype html><html dir="rtl" lang="he"><meta charset="utf-8"><title>${T('Mezuzah check', 'בדיקת מזוזה')}</title><body style="font:18px/1.6 system-ui,sans-serif;max-width:680px;margin:30px auto"><div style="white-space:pre-wrap">${escapeHtml($('sumText').value)}</div>${src ? `<img src="${src}" style="max-width:100%;max-height:60vh;margin-top:16px;border:1px solid #ccc">` : ''}</body></html>`);
+  w.document.close();
+  const go = () => { w.focus(); w.print(); };
+  const im = w.document.querySelector('img'); if (im && !im.complete) im.onload = go; else setTimeout(go, 100);
+};
+
+// ---------- 18: price list and receipt ----------
+const PRICE_DEFAULT = [{ name: 'בדיקת מזוזה', price: 0, check: true }, { name: 'תיקון אות', price: 0 }, { name: 'החלפת מזוזה', price: 0 }, { name: 'בית מזוזה', price: 0 }];
+async function getPrices() { return (await db.get('prices')) || PRICE_DEFAULT.map((p) => ({ ...p })); }
+async function fillPriceEditor() {
+  const list = $('priceList'); list.innerHTML = '';
+  for (const p of await getPrices()) addPriceRow(p);
+}
+function addPriceRow(p = { name: '', price: 0 }) {
+  const row = document.createElement('div'); row.className = 'pr';
+  row.innerHTML = `<input class="nm" placeholder="${T('e.g. Letter fix', 'למשל: תיקון אות')}"><input class="pc" type="number" min="0" step="1" inputmode="decimal"><span>₪</span><button type="button">🗑</button>`;
+  row.querySelector('.nm').value = p.name; row.querySelector('.pc').value = p.price || 0; row._check = !!p.check;
+  row.querySelector('button').onclick = () => row.remove();
+  $('priceList').appendChild(row);
+}
+$('priceAdd').onclick = () => addPriceRow();
+$('priceSave').onclick = async () => {
+  const list = [...$('priceList').children].map((r) => ({ name: r.querySelector('.nm').value.trim(), price: Number(r.querySelector('.pc').value) || 0, check: r._check })).filter((p) => p.name);
+  if (list.length && !list.some((p) => p.check)) list[0].check = true;
+  await db.set('prices', list); $('priceSave').textContent = T('Saved ✓', 'נשמר ✓'); setTimeout(() => { $('priceSave').textContent = T('Save price list', 'שמור מחירון'); }, 1500);
+};
+/** The checks of this customer that are not on a receipt yet (today and the last days). */
+async function unbilled(scan) {
+  if (!scan.customerUid) return [scan];
+  const since = Date.now() - 3 * 864e5;
+  const list = (await db.all('scans')).filter((s) => s.customerUid === scan.customerUid && s.mode !== 'learn' && !s.receipt && s.date >= since);
+  return list.some((s) => s.uid === scan.uid) ? list : [...list, scan];
+}
+async function showReceipt() {
+  const box = $('receiptBox'), scan = state.lastScan;
+  box.hidden = !setts.prices || !scan; if (box.hidden) return;
+  const prices = await getPrices(), bill = await unbilled(scan);
+  $('receiptFor').textContent = scan.receipt ? T(`Receipt no. ${scan.receipt.no} was made for this check (₪${scan.receipt.total}).`, `לבדיקה הזאת הופקה קבלה מספר ${scan.receipt.no} (₪${scan.receipt.total}).`)
+    : `${scan.customerName || T('No customer', 'בלי לקוח')}: ${bill.map((s) => s.itemName || T('mezuzah', 'מזוזה')).join(', ')}`;
+  const lines = $('receiptLines'); lines.innerHTML = '';
+  for (const p of prices) {
+    const row = document.createElement('div'); row.className = 'rl';
+    row.innerHTML = '<span></span><input type="number" min="0" step="1" inputmode="numeric"> × <b></b>';
+    row.querySelector('span').textContent = p.name; row.querySelector('b').textContent = `₪${p.price}`;
+    row.querySelector('input').value = p.check ? bill.length : 0;
+    row.querySelector('input').oninput = sumReceipt;
+    row._p = p; lines.appendChild(row);
+  }
+  sumReceipt();
+  $('receiptGo').onclick = async () => {
+    const items = [...lines.children].map((r) => ({ name: r._p.name, price: r._p.price, qty: Number(r.querySelector('input').value) || 0 })).filter((x) => x.qty > 0);
+    if (!items.length) { alert(T('Nothing to bill.', 'אין מה לחייב.')); return; }
+    const total = items.reduce((t, x) => t + x.qty * x.price, 0);
+    const no = ((await db.get('receiptNo')) || 0) + 1; await db.set('receiptNo', no);
+    const rc = { no, total, date: Date.now() };
+    for (const s of bill) { s.receipt = rc; await db.put('scans', s); await queueScanUpdate(s.uid, { receipt: rc }); }
+    if (state.lastScan) state.lastScan.receipt = rc;
+    runSync();
+    printReceipt({ no, date: rc.date, items, total, customer: scan.customerName || '', mezuzot: bill.map((s) => s.itemName).filter(Boolean), business: (await db.get('business')) || {} });
+    $('receiptMsg').textContent = T(`Receipt no. ${no} saved ✓`, `קבלה מספר ${no} נשמרה ✓`);
+    showReceipt();
+  };
+}
+function sumReceipt() { const t = [...$('receiptLines').children].reduce((a, r) => a + (Number(r.querySelector('input').value) || 0) * r._p.price, 0); $('receiptTotal').textContent = `₪${t}`; }
+function printReceipt(r) {
+  const b = r.business, esc = escapeHtml;
+  const w = window.open('', '_blank'); if (!w) return;
+  w.document.write(`<!doctype html><html dir="rtl" lang="he"><meta charset="utf-8"><title>קבלה ${r.no}</title><body style="font:16px/1.6 system-ui,sans-serif;max-width:600px;margin:30px auto">
+    <h2 style="margin:0">${esc(b.name || '')}</h2><div>${[b.sofer, b.phone, b.address].filter(Boolean).map(esc).join(' · ')}</div>${b.extra ? `<div>${esc(b.extra)}</div>` : ''}
+    <h1 style="text-align:center">קבלה מספר ${r.no}</h1>
+    <p>תאריך: ${esc(dateStr(r.date))}<br>לכבוד: ${esc(r.customer || '')}${r.mezuzot.length ? `<br>המזוזות: ${esc(r.mezuzot.join(', '))}` : ''}</p>
+    <table style="width:100%;border-collapse:collapse" border="1" cellpadding="6"><tr><th>פריט</th><th>כמות</th><th>מחיר</th><th>סה״כ</th></tr>
+    ${r.items.map((x) => `<tr><td>${esc(x.name)}</td><td>${x.qty}</td><td>₪${x.price}</td><td>₪${x.qty * x.price}</td></tr>`).join('')}
+    <tr><th colspan="3" style="text-align:start">סה״כ לתשלום</th><th>₪${r.total}</th></tr></table>
+    <p style="margin-top:40px">חתימה: ____________________</p></body></html>`);
+  w.document.close(); setTimeout(() => { w.focus(); w.print(); }, 150);
+}
+
+// ---------- 21 + 22 + 2 + 15 + 17 + 18: the switches in Settings ----------
+async function showSettings() {
+  $('setParts').checked = setts.parts; $('setRoom').checked = setts.room; $('setJobRemind').checked = setts.jobRemind; $('setJobDays').value = setts.jobDays; $('setPrices').checked = setts.prices;
+  $('priceBox').hidden = !setts.prices; if (setts.prices) fillPriceEditor();
+  const th = document.documentElement.dataset.theme;
+  $('setDark').checked = th ? th === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  $('setPin').checked = !!(await db.get('pin'));
+  showBackupInfo();
+}
+$('setParts').onchange = () => saveSetts({ parts: $('setParts').checked });
+$('setRoom').onchange = () => saveSetts({ room: $('setRoom').checked });
+$('setJobRemind').onchange = async () => { await saveSetts({ jobRemind: $('setJobRemind').checked }); showJobBanner(); };
+$('setJobDays').onchange = async () => { await saveSetts({ jobDays: Math.max(1, Math.min(90, Number($('setJobDays').value) || 7)) }); showJobBanner(); };
+$('setPrices').onchange = async () => { await saveSetts({ prices: $('setPrices').checked }); $('priceBox').hidden = !setts.prices; if (setts.prices) fillPriceEditor(); };
+$('setDark').onchange = () => {
+  const t = $('setDark').checked ? 'dark' : 'light';
+  document.documentElement.dataset.theme = t; try { localStorage.setItem('theme', t); } catch { /* ignore */ }
+};
+
+// ---------- 22: PIN code ----------
+async function pinHash(pin, salt) {
+  const text = `${salt}:${pin}`;
+  try { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join(''); }
+  catch { let h = 2166136261; for (const c of text) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return `f${(h >>> 0).toString(16)}`; }
+}
+/** The lock screen. mode 'check' resolves when the right code is typed; mode 'set' resolves with a new code (or null). */
+function lockScreen(mode = 'check', p = null, cancel = false) {
+  return new Promise((resolve) => {
+    const box = $('lockBox'), inp = $('lockInput'), msg = $('lockMsg');
+    let first = null, wrong = 0;
+    box.hidden = false; inp.value = ''; msg.textContent = '';
+    $('lockTitle').textContent = mode === 'set' ? T('🔒 Choose a code (4–8 digits)', '🔒 בחר קוד (4–8 ספרות)') : T('🔒 Type the code', '🔒 הקש את הקוד');
+    const pad = $('lockPad'); pad.innerHTML = '';
+    const finish = (v) => { box.hidden = true; resolve(v); };
+    const submit = async () => {
+      const v = inp.value.replace(/\D/g, '');
+      if (mode === 'set') {
+        if (v.length < 4) { msg.textContent = T('At least 4 digits.', 'לפחות 4 ספרות.'); return; }
+        if (!first) { first = v; inp.value = ''; $('lockTitle').textContent = T('🔒 Type it again', '🔒 הקש שוב את הקוד'); return; }
+        if (first !== v) { first = null; inp.value = ''; $('lockTitle').textContent = T('🔒 Choose a code (4–8 digits)', '🔒 בחר קוד (4–8 ספרות)'); msg.textContent = T('The two codes were not the same. Try again.', 'שני הקודים לא היו זהים. נסה שוב.'); return; }
+        finish(v); return;
+      }
+      if ((await pinHash(v, p.salt)) === p.hash) { finish(true); return; }
+      wrong++; inp.value = ''; msg.textContent = T('Wrong code.', 'קוד שגוי.');
+      if (wrong >= 5) { inp.disabled = true; msg.textContent = T('Wrong 5 times – wait 30 seconds.', 'שגוי 5 פעמים – חכה 30 שניות.'); setTimeout(() => { inp.disabled = false; wrong = 0; msg.textContent = ''; }, 30000); }
+    };
+    for (const k of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0', '✓']) {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = k;
+      b.onclick = () => { if (inp.disabled) return; if (k === '⌫') inp.value = inp.value.slice(0, -1); else if (k === '✓') submit(); else if (inp.value.length < 8) { inp.value += k; if (mode === 'check' && inp.value.length >= 4) submit(); } };
+      pad.appendChild(b);
+    }
+    if (cancel) { const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = T('Cancel', 'ביטול'); b.onclick = () => finish(null); msg.after(b); box._cancel = b; }
+    inp.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
+    inp.oninput = () => { inp.value = inp.value.replace(/\D/g, '').slice(0, 8); if (mode === 'check' && inp.value.length >= 4) submit(); };
+    setTimeout(() => inp.focus(), 50);
+  }).finally(() => { const b = $('lockBox')._cancel; if (b) { b.remove(); $('lockBox')._cancel = null; } });
+}
+async function pinGate() { const p = await db.get('pin'); if (p && p.hash) await lockScreen('check', p); }
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+  if (hiddenAt && Date.now() - hiddenAt > 10 * 60000 && $('lockBox').hidden) { const p = await db.get('pin'); if (p && p.hash) await lockScreen('check', p); }
+});
+$('setPin').onchange = async () => {
+  const on = $('setPin').checked, p = await db.get('pin');
+  if (on) {
+    const v = await lockScreen('set', null, true);
+    if (!v) { $('setPin').checked = false; return; }
+    const salt = Math.random().toString(36).slice(2);
+    await db.set('pin', { salt, hash: await pinHash(v, salt) });
+    toast(T('🔒 From now on the app opens with the code. (If you forget it, the app has to be deleted and installed again.)', '🔒 מעכשיו האפליקציה נפתחת עם הקוד. (אם שוכחים אותו צריך למחוק את האפליקציה ולהתקין מחדש.)'));
+  } else if (p && p.hash) {
+    const ok = await lockScreen('check', p, true);
+    if (!ok) { $('setPin').checked = true; return; }
+    await db.set('pin', null); toast(T('The code was removed.', 'הקוד הוסר.'));
+  }
+};
+
+// ---------- 23: automatic backup of the library and Qwen's rules ----------
+const enc = (k, v) => (v instanceof Uint8Array ? { __u8: u8ToB64(v) } : v instanceof Float32Array ? { __f32: u8ToB64(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)) } : v instanceof Uint8ClampedArray ? { __u8: u8ToB64(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)) } : v);
+const dec = (k, v) => (v && typeof v === 'object' && typeof v.__u8 === 'string' ? b64ToU8(v.__u8) : v && typeof v === 'object' && typeof v.__f32 === 'string' ? new Float32Array(b64ToU8(v.__f32).buffer) : v);
+async function backupText() {
+  const keys = ['aiRules', 'aiConflicts', 'aiConflictsOk', 'aiQueue', 'spots', 'pcSpots', 'styleNotes', 'prices', 'business', 'setts', 'aiGuessStats', 'scribes', 'refText', 'refConfirmed'];
+  const kv = {}; for (const k of keys) kv[k] = await db.get(k);
+  const samples = (await db.all('samples')).map(({ id, ...s }) => s);
+  return JSON.stringify({ format: 'mezuzah-checker-backup', version: 1, app: self.APP_VERSION, date: Date.now(), kv, samples }, enc);
+}
+const backupName = () => `mezuzah-backup-${new Date().toISOString().slice(0, 10)}.json`;
+async function backupDest() { return { dir: await db.get('backupDir'), pc: await db.get('backupPcDir') }; }
+async function doBackup(byHand = false) {
+  const d = await backupDest();
+  if (!d.dir && !d.pc) {
+    if (byHand) { downloadFile(new File([await backupText()], backupName(), { type: 'application/json' })); await db.set('backupLast', Date.now()); showBackupInfo(); }
+    return false;
+  }
+  try {
+    const text = await backupText();
+    if (d.dir) {
+      let perm = await d.dir.queryPermission({ mode: 'readwrite' });
+      if (perm !== 'granted' && byHand) perm = await d.dir.requestPermission({ mode: 'readwrite' });
+      if (perm !== 'granted') { await db.set('backupNeedsOk', true); showBackupNote(); return false; }
+      const fh = await d.dir.getFileHandle(backupName(), { create: true });
+      const wr = await fh.createWritable(); await wr.write(text); await wr.close();
+    } else {
+      const r = await (await pcRequest('/api/backup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dir: d.pc, name: backupName(), data: text }), timeout: 120000 })).json();
+      if (!r.ok) throw new Error(r.error || 'failed');
+    }
+    await db.set('backupLast', Date.now()); await db.set('backupNeedsOk', false); await db.set('backupError', null);
+    showBackupInfo(); showBackupNote();
+    if (byHand) toast(`💾 ${T('Backup saved', 'הגיבוי נשמר')}: ${backupName()}`);
+    return true;
+  } catch (e) { await db.set('backupError', e.message); showBackupInfo(); if (byHand) alert(T('The backup failed: ', 'הגיבוי נכשל: ') + e.message); return false; }
+}
+async function autoBackup() {
+  const d = await backupDest(); if (!d.dir && !d.pc) return;
+  const last = (await db.get('backupLast')) || 0;
+  if (Date.now() - last > 20 * 3600e3) doBackup(false);
+}
+async function showBackupInfo() {
+  const d = await backupDest(), last = await db.get('backupLast'), err = await db.get('backupError');
+  const where = d.dir ? `📁 ${d.dir.name}` : d.pc ? `🖥 ${d.pc}` : T('no folder chosen yet', 'עוד לא נבחרה תיקייה');
+  $('backupInfo').textContent = `${T('Backup to', 'גיבוי אל')}: ${where}${last ? ` · ${T('last backup', 'גיבוי אחרון')} ${dateTimeStr(last)}` : ''}${err ? ` · ⚠ ${err}` : ''}`;
+  const ss = await getSettings();
+  $('backupPcRow').hidden = !!window.showDirectoryPicker || !(ss.code || ON_PC);
+  $('backupPcDir').value = d.pc || '';
+}
+async function showBackupNote() {
+  const n = $('backupNote'); n.hidden = !(await db.get('backupNeedsOk')); if (n.hidden) return;
+  const d = await backupDest();
+  n.textContent = `💾 ${T(`Tap here to allow the daily backup to the folder "${d.dir ? d.dir.name : ''}"`, `לחץ כאן כדי לאשר את הגיבוי היומי לתיקייה "${d.dir ? d.dir.name : ''}"`)}`;
+  n.onclick = () => doBackup(true);
+}
+$('backupPick').onclick = async () => {
+  if (window.showDirectoryPicker) {
+    try { const h = await window.showDirectoryPicker({ id: 'mezuzah-backup', mode: 'readwrite' }); await db.set('backupDir', h); await db.set('backupPcDir', null); await doBackup(true); } catch (e) { if (e.name !== 'AbortError') alert(e.message); }
+    return;
+  }
+  const ss = await getSettings();
+  if (ss.code || ON_PC) { $('backupPcRow').hidden = false; $('backupPcDir').focus(); alert(T('This browser cannot choose a folder. Type a folder on the PC (for example a USB stick) – the PC program saves the backup there every day.', 'הדפדפן הזה לא יכול לבחור תיקייה. הקלד תיקייה במחשב (למשל דיסק און קי) – תוכנת המחשב תשמור שם את הגיבוי כל יום.')); return; }
+  alert(T('This browser cannot choose a folder. Use Chrome or Edge on the computer, or press "Back up now" to download the backup file and copy it yourself.', 'הדפדפן הזה לא יכול לבחור תיקייה. השתמש ב־Chrome או Edge במחשב, או לחץ "גבה עכשיו" כדי להוריד את קובץ הגיבוי ולהעתיק אותו בעצמך.'));
+};
+$('backupPcSave').onclick = async () => { const v = $('backupPcDir').value.trim(); await db.set('backupPcDir', v || null); if (v) await db.set('backupDir', null); if (v) await doBackup(true); else showBackupInfo(); };
+$('backupNow').onclick = () => doBackup(true);
+$('backupRestore').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  let o; try { o = JSON.parse(await f.text(), dec); } catch { alert(T('This is not a backup file.', 'זה לא קובץ גיבוי.')); return; }
+  if (!o || o.format !== 'mezuzah-checker-backup') { alert(T('This is not a backup file.', 'זה לא קובץ גיבוי.')); return; }
+  const kv = o.kv || {};
+  if (!confirm(T(`Restore the backup of ${dateTimeStr(o.date)}? (${(o.samples || []).length} letters, ${(kv.aiRules || []).length} rules). What is on this device now stays – the backup is added to it.`, `לשחזר את הגיבוי מ־${dateTimeStr(o.date)}? (${(o.samples || []).length} אותיות, ${(kv.aiRules || []).length} כללים). מה שיש עכשיו במכשיר נשאר – הגיבוי מתווסף אליו.`))) return;
+  const have = new Set((await db.all('samples')).map((s) => s.uid));
+  await db.addMany('samples', (o.samples || []).filter((s) => s && s.label && s.x && !have.has(s.uid)));
+  await mergeRules(kv.aiRules || []);
+  if (kv.spots) await db.set('spots', { ...kv.spots, ...((await db.get('spots')) || {}) });
+  if (kv.styleNotes) { const now = (await db.get('styleNotes')) || []; await db.set('styleNotes', [...kv.styleNotes.filter((n) => !now.some((m) => m.scanUid === n.scanUid)), ...now]); }
+  for (const k of ['prices', 'business', 'aiGuessStats', 'scribes', 'aiConflictsOk']) if (kv[k] && !(await db.get(k))) await db.set(k, kv[k]);
+  spotsChanged(); toast(T('The backup was restored ✓', 'הגיבוי שוחזר ✓')); openLibrary();
+};
 
 // for automatic testing only (open index.html?dev)
 if (location.search.includes('dev')) window.__checkImage = (img, mode = 'check') => { state.mode = mode; if (mode !== 'check') state.target = null; return process(img); };

@@ -134,3 +134,64 @@ export function helpAnswer(question) {
     text: q(question), max: 180, now: true,
   });
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Version 1.0.4
+// ---------------------------------------------------------------------------------------------------------
+
+/** Item 2: a part of the photo looked blurry or dark: does it really, and what to do (one short sentence). */
+export async function partProblem({ image, from, to, why }) {
+  const r = await ask({
+    system: SOFER, images: [image], max: 70,
+    schema: { type: 'object', properties: { bad: { type: 'boolean' }, say: { type: 'string' } }, required: ['bad', 'say'] },
+    text: `בתמונה: שורות ${from === to ? from : `${from}–${to}`} של מזוזה (שורה 1 היא העליונה). המדידה של האפליקציה: החלק הזה ${why === 'dark' ? 'חשוך יותר' : 'פחות חד'} משאר הקלף.\n` +
+      'הסתכל: האם האותיות כאן מטושטשות או חשוכות כך שקשה לראות סדקים ונגיעות? bad = true אם כן. ' +
+      `say = משפט אחד קצר לסופר, למשל "שורות ${from}–${to} מטושטשות – צלם את החלק הזה שוב" או "החלק נראה ברור מספיק".`,
+  });
+  return { bad: !!r.bad, say: String(r.say || '').trim().slice(0, 160) };
+}
+
+/** Item 3: the letter before the fix (left) and after it (right): does it look good now? */
+export async function fixLooksGood({ image, letter, problem, facts }) {
+  const r = await ask({
+    system: SOFER, images: [image], max: 110, now: true,
+    schema: { type: 'object', properties: { good: { type: 'string', enum: ['yes', 'no', 'unsure'] }, say: { type: 'string' } }, required: ['good', 'say'] },
+    text: `בתמונה שני חלקים: משמאל – ${letter ? `האות ${letter}` : 'האות'} לפני התיקון, מימין – אותו מקום אחרי שהסופר תיקן.\n` +
+      (problem ? `הבעיה שהייתה: ${q(problem)}.\n` : '') + (facts ? `מה האפליקציה מדדה: ${q(facts)}.\n` : '') +
+      'האם האות נראית טובה עכשיו (שלמה, לא נוגעת, צורה נכונה)? good = yes / no / unsure. say = 1–2 משפטים קצרים: מה השתנה ומה עוד כדאי לבדוק.',
+  });
+  return { good: r.good || 'unsure', say: String(r.say || '').trim().slice(0, 240) };
+}
+
+/** Item 6: the same letter at the last check (left) and now (right): what changed? */
+export async function whatChanged({ image, letter, then, note }) {
+  const r = await ask({
+    system: SOFER, images: [image], max: 70,
+    schema: { type: 'object', properties: { change: { type: 'string' }, worse: { type: 'boolean' } }, required: ['change', 'worse'] },
+    text: `בתמונה: ${letter ? `האות ${letter}` : 'אות'} מאותה מזוזה – משמאל בבדיקה הקודמת (${then}), מימין עכשיו.${note ? ` האפליקציה מדדה: ${q(note)}.` : ''}\n` +
+      'change = משפט קצר אחד: מה השתנה (למשל "סדק חדש ברגל", "הדיו דהה בגג", "אין שינוי ברור"). worse = true אם המצב עכשיו גרוע יותר.',
+  });
+  return { change: String(r.change || '').trim().slice(0, 140), worse: !!r.worse };
+}
+
+/** Item 13: pairs of the same letters from two mezuzot: written by the same hand? */
+export async function sameHand({ image, scribe }) {
+  const r = await ask({
+    system: 'אתה בוחן כתבי יד של סופרי סת״ם. ענה בעברית קצרה, במבנה שביקשו.', images: [image], max: 80,
+    schema: { type: 'object', properties: { same: { type: 'string', enum: ['yes', 'no', 'unsure'] }, why: { type: 'string' } }, required: ['same', 'why'] },
+    text: `בתמונה זוגות של אותן אותיות: בכל זוג, משמאל – מזוזה שכתב ${q(scribe)}, מימין – המזוזה שנבדקת עכשיו.\n` +
+      'האם נראה שאותו סופר כתב את שתיהן (אותו סגנון של עוקצים, עובי קווים, גגות ורגליים)? same = yes / no / unsure. why = משפט קצר אחד.',
+  });
+  return { same: r.same || 'unsure', why: String(r.why || '').trim().slice(0, 160) };
+}
+
+/** Item 14: explain to a student why the sofer answered what he answered about this place. */
+export function teachStudent({ image, letter, answer, note, rules }) {
+  return ask({
+    system: SOFER, images: [image], max: 170, now: true,
+    text: `תלמיד שלומד לבדוק מזוזות מסתכל בתמונה${letter ? ` של האות ${letter}` : ''}. המקום המסומן בעיגול הוא המקום שנבדק.\n` +
+      (answer ? `הסופר ענה על המקום הזה: ${answer}${note ? ` – «${q(note)}»` : ''}.\n` : 'הסופר עוד לא ענה על המקום הזה.\n') +
+      (rules && rules.length ? `הכללים שהסופר לימד:\n${rulesText(rules, 8)}\n` : '') +
+      'הסבר לתלמיד ב־2 עד 4 משפטים פשוטים: על מה להסתכל במקום הזה, ולמה התשובה היא מה שהסופר ענה (לפי הכללים, אם יש כלל מתאים – אמור איזה). אם הסופר עוד לא ענה – אמור על מה צריך להסתכל כדי להחליט.',
+  });
+}

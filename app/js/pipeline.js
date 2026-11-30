@@ -99,7 +99,8 @@ function paperLevel(rgba) {
 export function analyze(rgbaIn, wIn, hIn, opts) {
   const { ref, sens = 0.15, spots = null, maxSide = 3200 } = opts;
   // 0. find the klaf and cut it out straight: nothing outside it (cloth, case, table) is checked
-  const found = opts.noKlaf ? null : findKlaf(rgbaIn, wIn, hIn);
+  // the frame the sofer set by hand (or the whole photo) comes first
+  const found = opts.quad ? (opts.quad.whole ? { full: true, quad: null, cover: 1 } : { quad: opts.quad, full: false, cover: null }) : opts.noKlaf ? null : findKlaf(rgbaIn, wIn, hIn);
   let rgba = rgbaIn, w = wIn, h = hIn;
   const whole = [[0, 0], [wIn, 0], [wIn, hIn], [0, hIn]];
   if ((found && !found.full) || Math.max(wIn, hIn) > maxSide) ({ rgba, w, h } = warpQuad(rgbaIn, wIn, hIn, found && !found.full ? found.quad : whole, maxSide));
@@ -360,6 +361,16 @@ export function analyze(rgbaIn, wIn, hIn, opts) {
   const matched = steps.filter((s) => s.op === 'M').length;
   // hundreds of marks or most of the text not found = the photo is not good enough, not a hundred problems
   if (matched < ref.length * 0.45) return retake('notfound', T(`Only ${matched} of ${ref.length} letters could be read. Make sure the whole klaf is in the photo, flat, sharp and well lit, and take it again.`, `רק ${matched} מתוך ${ref.length} אותיות נקראו. ודא שכל הקלף בתמונה, שטוח, חד ומואר היטב, וצלם שוב.`), { rgba: seg.rgba });
+  // where each place is, in words: line number (from the top) and the word of the text (for the voice read-out)
+  const placeOf = (is) => {
+    let g = is.li !== undefined && is.li !== null ? letters[is.li] : null;
+    if (!g || g.line === undefined) { let bd = Infinity; for (const o of letters) { if (o.line === undefined) continue; const d = Math.abs((o.y0 + o.y1) / 2 - is.y) * 3 + Math.abs((o.x0 + o.x1) / 2 - is.x); if (d < bd) { bd = d; g = o; } } }
+    if (g && g.line !== undefined) is.line = g.line + 1;
+    const j = is.refIndex ?? (g && g.op === 'M' ? g.ref : null);
+    if (j !== null && j !== undefined && ref[j]) is.word = ref[j].wordText;
+  };
+  for (const is of issues) placeOf(is);
+  for (const list of Object.values(styleIssues || {})) for (const is of list) placeOf(is);
   if (issues.length > MAX_ISSUES) return retake('unclear', T(`The photo gave ${issues.length} unclear places – too many to be real. Take the photo again: klaf flat, even light, phone straight above it, and only the klaf in the frame.`, `התמונה נתנה ${issues.length} מקומות לא ברורים – יותר מדי מכדי שיהיו אמיתיים. צלם שוב: קלף שטוח, אור אחיד, טלפון ישר מעליו, ורק הקלף במסגרת.`), { rgba: seg.rgba });
   return {
     ok: true, rgba: seg.rgba, w, h, issues, quality, samples, klaf, style, styleIssues, spotViews, metrics,

@@ -1,3 +1,4 @@
+import { hebDate } from './i18n.js';
 // Printable check certificate (Hebrew / English). The verdict is always the sofer's own choice.
 
 export const VERDICTS = [
@@ -25,10 +26,10 @@ export function certificateHTML(d) {
     <table class="cert-table">
       <tr><th dir="rtl">שם הלקוח</th><td>${esc(d.customerName) || '&nbsp;'}</td><th>Customer</th></tr>
       <tr><th dir="rtl">מיקום המזוזה</th><td>${esc([d.itemName, d.place].filter(Boolean).join(' – ')) || '&nbsp;'}</td><th>Mezuzah</th></tr>
-      <tr><th dir="rtl">תאריך הבדיקה</th><td>${date.toLocaleDateString('he-IL')} · ${date.toLocaleDateString('en-GB')}</td><th>Date checked</th></tr>
+      <tr><th dir="rtl">תאריך הבדיקה</th><td>${date.toLocaleDateString('he-IL')} · ${hebDate(date)} · ${date.toLocaleDateString('en-GB')}</td><th>Date checked</th></tr>
       <tr><th dir="rtl">תוצאת הבדיקה</th><td class="cert-verdict">${v ? `<span dir="rtl">${v.he}</span> · ${v.en}` : '&nbsp;'}</td><th>Result</th></tr>
       ${d.notes ? `<tr><th dir="rtl">הערות / תיקונים</th><td>${esc(d.notes)}</td><th>Notes / repairs</th></tr>` : ''}
-      ${d.nextDate ? `<tr><th dir="rtl">בדיקה הבאה</th><td>${new Date(d.nextDate).toLocaleDateString('he-IL')}</td><th>Next check</th></tr>` : ''}
+      ${d.nextDate ? `<tr><th dir="rtl">בדיקה הבאה</th><td>${new Date(d.nextDate).toLocaleDateString('he-IL')} · ${hebDate(d.nextDate)}</td><th>Next check</th></tr>` : ''}
     </table>
     <div class="cert-sign">
       <div><div class="cert-line"></div><span dir="rtl">חתימת הסופר</span> · Sofer's signature${b.sofer ? `<br>${esc(b.sofer)}` : ''}</div>
