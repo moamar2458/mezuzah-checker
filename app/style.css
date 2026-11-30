@@ -499,3 +499,27 @@ main.pc { padding-top: 20px; }
 .lib-counts div { padding: 4px; font-size: 11px; color: var(--muted); }
 .lib-counts b { font-family: var(--serif); font-size: 21px; color: var(--ink); }
 .lib-counts .low { background: var(--red-bg); border-color: var(--red); }
+
+/* 1.0.6 – the full klaf of a review letter */
+.klaf-card { display: flex; flex-direction: column; gap: 8px; }
+.klaf-info { display: grid; gap: 4px; border: 1.5px solid var(--edge); border-radius: 3px; padding: 8px 10px; background: var(--card); }
+.klaf-info div { display: flex; gap: 8px; justify-content: space-between; align-items: baseline; }
+.klaf-info span { color: var(--muted, #6b5d4b); font-size: 14px; }
+.klaf-info b { font-family: var(--serif); text-align: end; }
+.klaf-near, .klaf-full { width: 100%; height: auto; display: block; border: 1.5px solid var(--edge); border-radius: 3px; background: #000; }
+.klaf-card .row button { flex: 1; }
+
+/* 1.0.6 – the camera screen always fits inside the phone screen (header + picture + buttons) */
+body[data-screen="camera"] { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+body[data-screen="camera"] > header { flex: none; }
+body[data-screen="camera"] > main { flex: 1 1 auto; min-height: 0; width: 100%; max-width: none; padding: 0; display: flex; flex-direction: column; }
+body[data-screen="camera"] #camera { margin: 0; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
+body[data-screen="camera"] .cam-wrap { flex: 1 1 auto; height: auto; min-height: 140px; }
+body[data-screen="camera"] .cam-wrap[hidden] { display: none; }
+body[data-screen="camera"] #partsBar, body[data-screen="camera"] #noCam { flex: none; }
+body[data-screen="camera"] .parts-strip.mini { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 46px; overflow-x: auto; }
+body[data-screen="camera"] .parts-strip.mini img { height: 56px; }
+body[data-screen="camera"] .cam-buttons { flex: none; flex-wrap: nowrap; gap: 4px; justify-content: space-evenly;
+  padding: 10px max(6px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left)); }
+.cam-buttons .round { min-height: 0; min-width: 0; padding: 0; width: clamp(36px, 11vw, 48px); height: clamp(36px, 11vw, 48px); font-size: clamp(16px, 4.6vw, 20px); flex: none; }
+.cam-buttons .shoot { min-height: 0; width: clamp(58px, 17vw, 72px); height: clamp(58px, 17vw, 72px); flex: none; }

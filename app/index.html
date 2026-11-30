@@ -390,11 +390,22 @@
           <button class="primary" id="reviewAiOk" hidden></button>
           <button class="primary" id="reviewYes">✓ Yes, it is <span id="reviewYesL"></span></button>
           <button id="reviewNot">✗ Not a letter / bad cut</button>
+          <button id="reviewKlaf" type="button" data-he="📜 הקלף המלא – איפה האות">📜 The full klaf – where the letter is</button>
         </div>
       </div>
       <div class="small">Tap the letter picture to see it big and mark places on it.</div>
       <div class="small">Or choose the right letter:</div>
       <div id="letterKeys" class="letter-keys"></div>
+    </div>
+    <div id="klafBox" class="zoom-box" hidden role="dialog" aria-modal="true" aria-labelledby="klafTitle">
+      <div class="zoom-card klaf-card">
+        <div class="zoom-top"><b id="klafTitle" data-he="הקלף שממנו נלקחה האות">The klaf this letter is from</b><button id="klafClose" class="icon-btn" type="button" aria-label="Close">✕</button></div>
+        <div id="klafInfo" class="klaf-info"></div>
+        <p id="klafMsg" class="small"></p>
+        <canvas id="klafNear" class="klaf-near" hidden></canvas>
+        <canvas id="klafFull" class="klaf-full" hidden></canvas>
+        <div class="row"><button id="klafDone" class="primary" type="button" data-he="חזרה לאות">Back to the letter</button></div>
+      </div>
     </div>
     <div class="row"><button id="reviewMore">Show more</button></div>
     <div id="zoomBox" class="zoom-box" hidden>

@@ -1639,6 +1639,64 @@ $('zoomBox').onclick = (e) => { if (e.target === $('zoomBox')) closeZoom(); };
 
 $('reviewYes').onclick = () => decide(reviewSel && reviewSel.it.guess);
 $('reviewNot').onclick = () => decide(null);
+
+// ---------- the full klaf this letter was taken from, with the letter marked ----------
+async function openKlafOf(it) {
+  const box = $('klafBox'), info = $('klafInfo'), msg = $('klafMsg'), near = $('klafNear'), full = $('klafFull');
+  info.innerHTML = ''; msg.textContent = T('Loading the photo…', 'טוען את התמונה…'); near.hidden = full.hidden = true;
+  box.hidden = false; document.body.classList.add('no-scroll'); box.scrollTop = 0;
+  let scan = null;
+  if (it.scanUid) scan = await loadScan(it.scanUid);
+  if (!scan && it.scan != null) { const s = await db.getOne('scans', it.scan).catch(() => null); if (s && s.photo) scan = s; }
+  const when = (scan && scan.date) || it.date;
+  const rows = [];
+  if (scan && scan.customerName) rows.push([T('Customer', 'לקוח'), scan.customerName]);
+  else rows.push([T('Customer', 'לקוח'), scan && scan.mode === 'learn' ? T('none (learning photo)', 'אין (צילום למידה)') : T('not noted', 'לא נרשם')]);
+  if (scan && scan.itemName) rows.push([T('Mezuzah', 'מזוזה'), scan.itemName]);
+  const item = scan && scan.itemUid ? await C.getItem(scan.itemUid).catch(() => null) : null;
+  const room = item ? [item.room, item.mark].filter(Boolean).join(' · ') : '';
+  if (room) rows.push([T('Door / room', 'דלת / חדר'), room]);
+  if (when) rows.push([T('Scanned', 'נסרק'), dateTimeStr(when)]);
+  info.innerHTML = rows.map(([k, v]) => `<div><span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b></div>`).join('');
+  if (!scan || !scan.photo) {
+    msg.textContent = T('The photo of this klaf is no longer kept on this phone (the last 40 checks are kept), and it was not found on the PC.', 'התמונה של הקלף הזה כבר לא שמורה בטלפון (נשמרות 40 הבדיקות האחרונות), והיא לא נמצאה במחשב.');
+    return;
+  }
+  const bmp = await createImageBitmap(scan.photo);
+  const W = bmp.width, H = bmp.height;
+  full.width = W; full.height = H;
+  const ctx = full.getContext('2d'); ctx.drawImage(bmp, 0, 0);
+  const b = it.box;
+  if (!b) {
+    msg.textContent = T('The place of this letter was not saved in this check, so it cannot be marked.', 'המקום של האות לא נשמר בבדיקה הזאת, ולכן אי אפשר לסמן אותה.');
+    full.hidden = false; return;
+  }
+  // scale: the box is in the pixels of the straightened klaf; the photo may have been saved smaller (from the PC)
+  const k = scan.w ? W / scan.w : 1;
+  const cx = ((b[0] + b[2]) / 2) * k, cy = ((b[1] + b[3]) / 2) * k;
+  const lh = Math.max(b[2] - b[0], b[3] - b[1], scan.letterH || 0) * k;
+  const r = lh * 0.95, lw = Math.max(4, W / 220);
+  // the rest of the klaf a little darker, the letter in a thick red circle with a pointer
+  ctx.save(); ctx.fillStyle = 'rgba(30,25,20,.35)'; ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.arc(cx, cy, r, 0, Math.PI * 2, true); ctx.fill('evenodd'); ctx.restore();
+  ctx.strokeStyle = '#B3261E'; ctx.lineWidth = lw; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+  ctx.lineWidth = lw * 0.6; ctx.beginPath(); ctx.arc(cx, cy, r + lw * 2.2, 0, Math.PI * 2); ctx.stroke();
+  const dir = cx > W / 2 ? -1 : 1, ax = cx + dir * (r + lw * 3), ay = cy;
+  ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(ax + dir * W * 0.12, ay); ctx.lineTo(ax, ay); ctx.stroke();
+  ctx.fillStyle = '#B3261E'; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ax + dir * lw * 4, ay - lw * 2.5); ctx.lineTo(ax + dir * lw * 4, ay + lw * 2.5); ctx.fill();
+  // close-up: the letter with the letters around it
+  const half = Math.max(lh * 3.2, 40), sx = Math.max(0, cx - half * 1.4), sy = Math.max(0, cy - half), sw = Math.min(W - sx, half * 2.8), sh = Math.min(H - sy, half * 2);
+  const S = 560; near.width = S; near.height = Math.round((S * sh) / sw);
+  const nx = near.getContext('2d'); nx.drawImage(bmp, sx, sy, sw, sh, 0, 0, near.width, near.height);
+  const q = S / sw; nx.strokeStyle = '#B3261E'; nx.lineWidth = 3; nx.beginPath(); nx.arc((cx - sx) * q, (cy - sy) * q, r * q, 0, Math.PI * 2); nx.stroke();
+  msg.textContent = T('Above: the letter with the letters around it. Below: the whole klaf – the letter is in the red circle.', 'למעלה: האות עם האותיות שסביבה. למטה: כל הקלף – האות בעיגול האדום.');
+  near.hidden = full.hidden = false;
+}
+function closeKlaf() { $('klafBox').hidden = true; document.body.classList.remove('no-scroll'); }
+$('reviewKlaf').onclick = () => { if (reviewSel) openKlafOf(reviewSel.it); };
+$('klafClose').onclick = closeKlaf;
+$('klafDone').onclick = closeKlaf;
+$('klafBox').onclick = (e) => { if (e.target === $('klafBox')) closeKlaf(); };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('klafBox').hidden) closeKlaf(); });
 for (const L of LETTERS) {
   const b = document.createElement('button'); b.textContent = L; b.title = LETTER_NAMES[L];
   b.onclick = () => decide(L);
