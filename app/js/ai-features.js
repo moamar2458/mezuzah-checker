@@ -9,15 +9,26 @@ import { HELP_GUIDE } from './help-guide.js';
 
 const SOFER = 'אתה עוזר לסופר סת״ם שבודק מזוזות. ענה תמיד בעברית פשוטה וקצרה. אל תחליט אם המזוזה כשרה או פסולה – רק עזור לסופר להסתכל. ' +
   'בקיצורים כתוב ״ ולא ".';
+// The app and Qwen work as one: the APP knows from the text of the mezuzah which letter must be in each place,
+// and tells Qwen. Qwen never guesses which letter it is – it only judges the shape, by the sofer's rules, and explains.
+const KNOWN = 'את האות במקום הזה קובעת האפליקציה לפי נוסח המזוזה – אל תנחש איזו אות זו ואל תאמר שזו אות אחרת. ' +
+  'תפקידך: לשפוט רק את הצורה של האות הזאת לפי הכללים של הסופר, ולהסביר.';
+/** "By the text, here must be the letter ע, in the word «…», on line 4." (+ what the letter AI sees, when it differs) */
+export function placeText({ letter, word, line, seen }) {
+  if (!letter) return '';
+  let t = `לפי נוסח המזוזה, כאן אמורה להיות האות ${letter}${word ? ` במילה «${String(word).replace(/"/g, '״')}»` : ''}${line ? `, בשורה ${line}` : ''}.\n${KNOWN}\n`;
+  if (seen && seen !== letter) t += `הבינה של האפליקציה (שמזהה אותיות) רואה כאן צורה שדומה ל־${seen}. הסבר מה בצורה גורם לה להיראות כמו ${seen} ולא כמו ${letter} (למשל איזה קו חסר, ארוך או קצר מדי).\n`;
+  return t;
+}
 const q = (t) => String(t || '').replace(/([א-ת])["“”]([א-ת])/g, '$1״$2').replace(/"/g, '״');
 const rulesText = (rules, max = 12) => (rules || []).slice(-max).map((r, i) => `${i + 1}. ${r.letters && r.letters.length ? `(אות ${r.letters.join(', ')}) ` : ''}${q(r.rule)} [${r.verdict === 'kosher' ? 'כשר' : r.verdict === 'mehudar' ? 'הידור' : r.verdict === 'style' ? 'כתב' : 'פסול'}]`).join('\n');
 
 /** Item 6 + 11: what may be wrong in this place (short), and how serious it looks: 1 light, 2 medium, 3 serious. */
-export async function explainSpot({ image, letter, note, kindHe, rules, base = 2 }) {
+export async function explainSpot({ image, letter, word, line, seen, note, kindHe, rules, base = 2 }) {
   const r = await ask({
     system: SOFER, images: [image], max: 90,
     schema: { type: 'object', properties: { why: { type: 'string' }, level: { type: 'integer', enum: [1, 2, 3] } }, required: ['why', 'level'] },
-    text: `בתמונה: מקום במזוזה שהאפליקציה סימנה לבדיקה (במרכז התמונה${letter ? `, האות ${letter}` : ''}).\n` +
+    text: `בתמונה: מקום במזוזה שהאפליקציה סימנה לבדיקה (במרכז התמונה).\n` + placeText({ letter, word, line, seen }) +
       `האפליקציה חושדת: ${q(kindHe || '')}${note ? ` – «${q(note)}»` : ''}.\n` +
       (rules && rules.length ? `כללים שהסופר לימד שמתאימים למקום הזה:\n${rulesText(rules, 4)}\n` : '') +
       'הסתכל בתמונה. כתוב ב־why משפט אחד קצר (עד 14 מילים) שמתאר מה רואים במקום עצמו – איזה חלק של האות ומה קורה בו, ' +
@@ -28,16 +39,39 @@ export async function explainSpot({ image, letter, note, kindHe, rules, base = 2
 }
 
 /** Item 8: the sofer's own question about a place, answered with his rules. */
-export function askSpot({ image, question, letter, note, rules }) {
+export function askSpot({ image, question, letter, word, line, seen, note, rules }) {
   return ask({
     system: SOFER, images: [image], max: 160, now: true,
-    text: `בתמונה: מקום במזוזה (במרכז${letter ? `, האות ${letter}` : ''}). האפליקציה כתבה: «${q(note || '')}».\n` +
+    text: `בתמונה: מקום במזוזה (במרכז). האפליקציה כתבה: «${q(note || '')}».\n` + placeText({ letter, word, line, seen }) +
       (rules && rules.length ? `הכללים שהסופר לימד (השתמש בהם בתשובה, וציין איזה כלל):\n${rulesText(rules)}\n` : 'לסופר עוד אין כללים.\n') +
       `השאלה של הסופר: «${q(question)}»\nענה ב־1 עד 3 משפטים קצרים, לפי מה שרואים בתמונה ולפי הכללים. אם לא רואים בבירור – אמור זאת.`,
   });
 }
 
-/** Item 9: which letter is this? One of the 27 shapes, or 'none' (not a letter / a bad cut). */
+/**
+ * An unsure letter: the app knows from the text which letter it must be (`expect`). Qwen does not guess the letter –
+ * it only says whether the shape fits that letter by the sofer's rules. Without a letter of the text (an extra mark),
+ * Qwen only says whether it is a letter at all or an ink spot.
+ */
+export async function checkShape({ image, expect, rules }) {
+  if (!expect) {
+    const r = await ask({
+      system: SOFER, images: [image], max: 40,
+      schema: { type: 'object', properties: { letter: { type: 'boolean' }, why: { type: 'string' } }, required: ['letter', 'why'] },
+      text: 'בתמונה: סימן על הקלף שלא מתאים לשום אות בנוסח המזוזה. אל תנחש איזו אות זו. אמור רק: האם זו אות כתובה (letter=true) או כתם, נקודה או שריטה (letter=false), ו־why במשפט קצר.',
+    });
+    return { fits: null, letter: !!r.letter, why: String(r.why || '').trim().slice(0, 120) };
+  }
+  const r = await ask({
+    system: SOFER, images: [image], max: 60,
+    schema: { type: 'object', properties: { fits: { type: 'boolean' }, why: { type: 'string' } }, required: ['fits', 'why'] },
+    text: placeText({ letter: expect }) + (rules && rules.length ? `הכללים של הסופר לאות הזאת:\n${rulesText(rules, 6)}\n` : '') +
+      `האם הצורה בתמונה היא ${expect} תקינה (fits=true), או שמשהו בצורה לא מתאים ל־${expect} (fits=false)? ב־why משפט אחד קצר: מה רואים.`,
+  });
+  return { fits: !!r.fits, letter: true, why: String(r.why || '').trim().slice(0, 120) };
+}
+
+/** Item 9 (old, not used any more – Qwen does not guess letters): which letter is this? One of the 27 shapes, or 'none' (not a letter / a bad cut). */
 export async function guessLetter({ image }) {
   const r = await ask({
     system: 'אתה מזהה אותיות בכתב סת״ם (כתב אשורי) על קלף. ענה רק במבנה שביקשו.', images: [image], max: 20,
@@ -194,4 +228,16 @@ export function teachStudent({ image, letter, answer, note, rules }) {
       (rules && rules.length ? `הכללים שהסופר לימד:\n${rulesText(rules, 8)}\n` : '') +
       'הסבר לתלמיד ב־2 עד 4 משפטים פשוטים: על מה להסתכל במקום הזה, ולמה התשובה היא מה שהסופר ענה (לפי הכללים, אם יש כלל מתאים – אמור איזה). אם הסופר עוד לא ענה – אמור על מה צריך להסתכל כדי להחליט.',
   });
+}
+
+/** Photograph in parts: one join of the picture made from several photos (the red dashed line). Is a line doubled or missing? */
+export async function joinCheck({ image, n }) {
+  const r = await ask({
+    system: SOFER, images: [image], max: 90,
+    schema: { type: 'object', properties: { bad: { type: 'boolean' }, say: { type: 'string' } }, required: ['bad', 'say'] },
+    text: `בתמונה: חלק ממזוזה שצולמה בכמה תמונות והאפליקציה חיברה אותן. הקו האדום המקווקו הוא החיבור בין תמונה ${n} לתמונה ${n + 1}. האפליקציה שמה את הקו ברווח שבין שתי שורות – זה תקין, הקו עצמו אינו בעיה.\n` +
+      'אל תקרא ואל תנחש את האותיות. הסתכל רק על החיבור: האם שורת כתב מופיעה פעמיים (מעל ומתחת לקו), האם נראה שחסרה שורה (רווח גדול מדי או שורות שלא ממשיכות), ' +
+      'או שהשורות זזות או נחתכות בקו? אם השורות ממשיכות ברצף רגיל מעל ומתחת לקו – bad = false. bad = true רק אם ממש רואים שורה כפולה, חסרה או חתוכה. say = משפט קצר אחד: מה רואים.',
+  });
+  return { bad: !!r.bad, say: String(r.say || '').trim().slice(0, 160) };
 }

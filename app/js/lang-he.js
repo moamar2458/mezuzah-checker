@@ -104,7 +104,7 @@ export const HE_APP = {
 };
 
 export const HE_PC = {
-  'Mezuzah Checker – PC': 'בודק מזוזות – מחשב',
+  'Mezuzah Checker – PC': 'בודק מזוזות מחשב',
   'Enter the pairing code': 'הזן את קוד הצימוד',
   'It is shown in the black PC program window.': 'הוא מופיע בחלון התוכנה השחור במחשב.',
   'Pairing code': 'קוד צימוד',

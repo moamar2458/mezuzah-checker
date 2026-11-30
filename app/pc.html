@@ -6,30 +6,35 @@
   <title>Mezuzah Checker – PC</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
+  <script src="js/theme.js"></script>
   <style>
     main.pc { max-width: 1400px; }
     .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
-    .tabs button.on { background: var(--primary); color: var(--primary-ink); }
+    .tabs { flex-wrap: wrap; border-bottom: 4px double var(--edge); padding-bottom: 10px; }
+    .tabs button { font-family: var(--serif); font-weight: 700; font-size: 16px; }
+    .tabs button.on { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); }
     .pc-grid { display: grid; grid-template-columns: 340px 1fr; gap: 16px; align-items: start; }
     @media (max-width: 800px) { .pc-grid { grid-template-columns: 1fr; } }
-    .scan-list { list-style: none; padding: 0; margin: 0; max-height: 80vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+    .scan-list { list-style: none; padding: 0; margin: 0; max-height: 80vh; overflow: auto; border: 1.5px solid var(--edge); border-radius: 3px; background: var(--card); }
     .scan-list li { padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
-    .scan-list li.sel { background: color-mix(in srgb, var(--primary) 12%, transparent); }
+    .scan-list li.sel { background: var(--paper); box-shadow: inset -6px 0 0 var(--accent); }
+    .scan-list li b, .scan-list li strong { font-family: var(--serif); font-size: 16px; }
     .scan-list .meta { font-size: 13px; color: var(--muted); }
     .viewer .canvas-wrap { max-height: 72vh; }
     .issues-pc { columns: 2 320px; }
     .issues-pc li { break-inside: avoid; }
-    .cust-table { width: 100%; border-collapse: collapse; margin-top: 10px; background: var(--card); }
+    .cust-table { width: 100%; border-collapse: collapse; margin-top: 10px; background: var(--card); border: 1.5px solid var(--edge); }
+    .cust-table th { font-family: var(--serif); background: var(--paper); }
     .cust-table th, .cust-table td { text-align: start; padding: 8px 10px; border-bottom: 1px solid var(--line); }
     .pend-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 4px; margin: 8px 0; }
-    .pend-grid div { position: relative; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: #fff; }
+    .pend-grid div { position: relative; border: 1.5px solid var(--edge); border-radius: 3px; overflow: hidden; background: var(--paper); }
     .pend-grid canvas { width: 100%; display: block; }
-    .pend-grid span { position: absolute; right: 2px; bottom: 0; color: #0050b0; font-weight: 700; }
-    pre.log { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px; max-height: 300px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+    .pend-grid span { position: absolute; right: 2px; bottom: 0; color: var(--accent); font-weight: 700; font-family: var(--serif); }
+    pre.log { background: var(--card); border: 1.5px solid var(--edge); border-radius: 3px; padding: 10px; max-height: 300px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
   </style>
 </head>
 <body>
-<header><h1>Mezuzah Checker – PC</h1></header>
+<header class="brand-bar"><span class="bsd">בס״ד</span><h1>Mezuzah Checker – PC</h1></header>
 <main class="pc">
   <section id="pair" hidden>
     <h2>Enter the pairing code</h2>

@@ -26,6 +26,8 @@ import { openImageFile, FileProblem } from './fileread.js';
 import { homography } from './klaf.js';
 import { readPixels, pixelMode, pixelHelp } from './pixels.js';
 import { aiStatus, learnFromWords as aiLearn, workQueue, getRules, deleteRule, pendingCount, rulesFor, styleRules, viewPng } from './ai-local.js';
+import { checkShape, joinCheck } from './ai-features.js';
+import { stitchParts, joinImage } from './stitch.js';
 import { explainSpot, askSpot, guessLetter, customerSummary, reminderText, findConflicts, whichCustomer, helpAnswer } from './ai-features.js';
 import { KIND_WORDS } from './level.js';
 import { guessQuad, lineQuality, partImage } from './frame.js';
@@ -35,8 +37,9 @@ import { warpQuad } from './klaf.js';
 import { similarity } from './fraud.js';
 import { partProblem, fixLooksGood, whatChanged, sameHand, teachStudent } from './ai-features.js';
 import { updateRule, forgetKey, mergeRules } from './ai-local.js';
-import { plainDate } from './i18n.js';
+import { plainDate, hebDate } from './i18n.js';
 translatePage(HE_APP);
+
 
 const $ = (id) => document.getElementById(id);
 const ANALYSIS_MAX = 3200; // longest side of the klaf picture used for checking
@@ -46,7 +49,7 @@ const TITLES = {
   learned: T('Learned', 'נלמד'), retake: T('Take the photo again', 'צלם שוב'), review: T('Review unsure letters', 'אותיות לבדיקה'), library: T('Library & AI', 'ספרייה ובינה'), reference: T('Reference text', 'נוסח המזוזה'), history: T('History', 'היסטוריה'),
   who: T('Who is this check for?', 'עבור מי הבדיקה?'), customers: T('Customers & reminders', 'לקוחות ותזכורות'), customer: T('Customer', 'לקוח'), compare: T('Before / after', 'לפני / אחרי'), cert: T('Result & certificate', 'תוצאה ותעודה'),
   frame: T('Check the frame', 'בדיקת המסגרת'), spotfix: T('Spot check after a fix', 'בדיקת מזוזה נקודתית'), light: T('Light-through check', 'בדיקה מול האור'),
-  rules: T('Rules Qwen learned', 'הכללים ש־Qwen למד'), student: T('Student learning', 'לימוד לתלמיד'), stats: T('Statistics', 'סטטיסטיקה'), jobs: T('Jobs', 'עבודות'),
+  rules: T('Rules Qwen learned', 'הכללים ש־Qwen למד'), settings: T('Settings', 'הגדרות'), parts: T('Photograph in parts', 'צילום בחלקים'), student: T('Student learning', 'לימוד לתלמיד'), stats: T('Statistics', 'סטטיסטיקה'), jobs: T('Jobs', 'עבודות'),
 };
 
 let state = { mode: 'check', refText: MEZUZAH_TEXT, refConfirmed: false, modelJson: null, sens: 0.15, target: null };
@@ -66,13 +69,18 @@ function show(id, push = true) {
   if ($('spotBox') && !$('spotBox').hidden) closeSpot();
   if (id !== 'report') voiceStop();
   $('title').textContent = TITLES[id] || '';
+  document.body.dataset.screen = id;
   $('backBtn').hidden = id === 'home';
   window.scrollTo(0, 0);
-  const enter = { home: refreshHome, review: openReview, library: openLibrary, reference: openReference, history: openHistory, customers: openCustomers, who: openWho, rules: openRules, student: openStudent, stats: openStats, jobs: openJobs, spotfix: openSpotFix, light: openLight }[id];
+  const enter = { home: refreshHome, review: openReview, library: openLibrary, reference: openReference, history: openHistory, customers: openCustomers, who: openWho, rules: openRules, student: openStudent, stats: openStats, jobs: openJobs, spotfix: openSpotFix, light: openLight, settings: openLibrary }[id];
   if (enter) enter();
 }
 $('backBtn').onclick = () => show(stack.pop() || 'home', false);
 $('appVer').textContent = `${T('Version', 'גרסה')} ${self.APP_VERSION || ''}`;
+{ const f = document.createElement('span'); f.className = 'foot-btns';
+  const h = document.createElement('button'); h.type = 'button'; h.textContent = '?'; h.setAttribute('aria-label', T('Help', 'עזרה')); h.onclick = () => $('helpBtn').click();
+  const l = document.createElement('button'); l.type = 'button'; l.className = 'lang-mini'; l.textContent = $('langBtn') ? $('langBtn').textContent : ''; l.onclick = () => $('langBtn') && $('langBtn').click();
+  f.append(l, h); document.querySelector('.home-foot').appendChild(f); }
 document.addEventListener('click', (e) => {
   const go = e.target.closest('[data-go]');
   if (go) { e.preventDefault(); if (go.dataset.go === 'home') stack.length = 0; show(go.dataset.go, go.dataset.go !== 'home'); }
@@ -292,7 +300,7 @@ async function syncText() {
   const s = await getSettings();
   const st = (await db.get('syncStatus')) || {};
   const waiting = await db.count('outbox');
-  if (!s.code) return T('PC sync is off (Library & AI → PC sync).', 'הסנכרון עם המחשב כבוי (ספרייה ובינה ← סנכרון עם המחשב).');
+  if (!s.code) return T('PC sync is off (Settings → PC sync).', 'הסנכרון עם המחשב כבוי (הגדרות ← סנכרון עם המחשב).');
   const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? T('just now', 'עכשיו') : m < 60 ? T(`${m} min ago`, `לפני ${m} דק׳`) : T(`${Math.round(m / 60)} h ago`, `לפני ${Math.round(m / 60)} שע׳`); };
   const last = await db.get('lastSync');
   let txt = st.state === 'ok' ? `${T('PC: synced', 'מחשב: סונכרן')} ${ago(st.at)}${s.role === 'helper' ? T(' (helper: only letters are shared)', ' (עוזר: רק אותיות משותפות)') : ''}` : st.state === 'error' ? `${T('PC', 'מחשב')}: ${st.message}` : `${T('PC: not reachable now', 'מחשב: לא זמין כרגע')}${last ? ` (${T('last sync', 'סנכרון אחרון')} ${ago(last)})` : ''}`;
@@ -306,6 +314,7 @@ async function showSyncStatus() {
 }
 
 async function refreshHome() {
+  if (!parts.joined) partsReset();
   $('refWarn').hidden = state.refConfirmed;
   const [nSamples, nReview, nScans] = await Promise.all([db.count('samples'), db.count('review'), db.count('scans')]);
   $('reviewCount').textContent = nReview;
@@ -326,6 +335,7 @@ async function refreshHome() {
   $('dueBanner').textContent = due.length ? `🔔 ${T(`${due.length} mezuzah check${due.length > 1 ? 's are' : ' is'} due${over ? ` (${over} overdue)` : ' soon'}`, `${due.length} בדיקות מזוזה ${over ? `(${over} באיחור)` : 'בקרוב'}`)}: ${due.slice(0, 3).map((d) => d.customer.name).join(', ')}${due.length > 3 ? '…' : ''}` : '';
   $('dueBanner').onclick = () => show('customers');
   $('pcLink').hidden = location.hostname === 'moamar2458.github.io';
+  { const now = Date.now(), h = hebDate(now); $('homeDate').innerHTML = `${h ? `${escapeHtml(h.replace(/^(\S+) ב/, '$1 '))}<br>` : ''}${plainDate(now)}`; }
   showAiLine(); showDaily(); showResume(); showJobBanner(); showBackupNote();
   $('homeStatus').innerHTML = `${T(`Library: <b>${nSamples}</b> sure letters · <b>${nReview}</b> to review · <b>${nScans}</b> mezuzot checked`, `ספרייה: <b>${nSamples}</b> אותיות בטוחות · <b>${nReview}</b> לבדיקה · <b>${nScans}</b> מזוזות נבדקו`)}<br>${model}<br><span id="syncLine"></span>`;
   showSyncStatus();
@@ -343,7 +353,7 @@ async function startCapture(mode, keepTarget = false) {
     if (!confirm(T('The reference text has not been confirmed yet. Open it now?\n(Press Cancel to continue anyway.)', 'נוסח המזוזה עוד לא אושר. לפתוח אותו עכשיו?\n(לחץ ביטול כדי להמשיך בכל זאת.)'))) { /* continue */ } else { show('reference'); return; }
   }
   state.mode = mode;
-  show('camera');
+  show('camera'); showPartsCam();
   $('title').textContent = mode === 'learn' ? T('Learn: take a photo', 'למידה: צלם') : T('Check: take a photo', 'בדיקה: צלם');
   $('noCam').hidden = true; $('camPick').hidden = true;
   const ss = await getSettings();
@@ -358,8 +368,8 @@ async function startCapture(mode, keepTarget = false) {
   if (!Camera.supported()) { noCam(); return; }
   document.querySelector('.cam-wrap').hidden = false; document.querySelector('.cam-buttons').hidden = false;
   shooting = false; smoothQuad = null; $('camFlash').hidden = true;
-  autoShoot = (await db.get('autoShoot')) ?? true;
-  showAuto();
+  autoShoot = parts.on ? false : ((await db.get('autoShoot')) ?? true);
+  showAuto(); showPartsCam();
   camera = new Camera($('video'), camStatus);
   try {
     await camera.start(await db.get('camDevice')); fillCamPick();
@@ -423,7 +433,7 @@ function camStatus(s) {
   // the klaf found in the picture: a green frame around it (and only it)
   const k = s.klaf, found = k && !k.full;
   set($('stKlaf'), k ? true : false, found ? T('Klaf ✓', 'קלף ✓') : k ? T('Klaf fills the frame', 'הקלף ממלא את המסגרת') : T('No klaf', 'אין קלף'));
-  if (!k) tips.unshift(T('Put the whole klaf in the picture, on a dark plain cloth.', 'הכנס את כל הקלף לתמונה, על בד כהה וחלק.'));
+  if (!k && !parts.on) tips.unshift(T('Put the whole klaf in the picture, on a dark plain cloth.', 'הכנס את כל הקלף לתמונה, על בד כהה וחלק.'));
   if (found) {
     const area = Math.abs(k.quad.reduce((a, p, i) => { const q = k.quad[(i + 1) % 4]; return a + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
     if (area < 0.3) tips.push(T('Move closer: let the klaf fill most of the frame.', 'התקרב: שהקלף ימלא את רוב המסגרת.'));
@@ -658,6 +668,7 @@ worker.onmessage = (e) => { const j = jobs.get(e.data.id); if (j) { jobs.delete(
 const runJob = (msg, transfer) => new Promise((resolve, reject) => { const id = ++jobId; jobs.set(id, { resolve, reject }); worker.postMessage({ ...msg, id }, transfer); });
 
 async function process(img) {
+  if (parts.on && !parts.joined) { addPart(img); return; }
   show('busy', false);
   $('busyMsg').textContent = state.mode === 'learn' ? T('Finding and learning the letters…', 'מחפש ולומד את האותיות…') : T('Finding the letters and comparing with the text…', 'מחפש את האותיות ומשווה לנוסח…');
   const iw = img.width, ih = img.height;
@@ -1089,6 +1100,11 @@ function fillIssueList() {
       <div class="answer"></div>`;
     li.querySelector('.why').textContent = is.why || '';
     li.querySelector('.full').textContent = is.note;
+    { // where it is, by the text: line, the letter that must be here, the word
+      const where = [is.line ? T(`line ${is.line}`, `שורה ${is.line}`) : '', is.expect && is.word ? T(`${is.expect} in "${is.word}"`, `ה־${is.expect} ב״${is.word}״`) : is.word || ''].filter(Boolean).join(' · ');
+      if (where) { const w = document.createElement('span'); w.className = 'where'; w.textContent = where; li.querySelector('.body').prepend(w); }
+      if (is.seen && is.expect) { li.classList.add('expect-miss'); const t = document.createElement('span'); t.className = 'expect-tag'; t.textContent = T(`should be ${is.expect}, looks like ${is.seen}`, `אמורה להיות ${is.expect}, נראית כמו ${is.seen}`); li.querySelector('.why').after(t); }
+    }
     const prev = is.prevNote ?? is.taughtNote;
     const prevKind = is.prevKind ?? is.taughtKind;
     if (prev !== undefined) {
@@ -1434,6 +1450,21 @@ $('spotPrev').onclick = () => stepSpot(-1);
 $('spotNext').onclick = () => stepSpot(1);
 $('spotIn').onclick = () => { spot.size = Math.max(0.34, spot.size / 1.5); drawSpot(); };
 $('spotOut').onclick = () => { spot.size = Math.min(3, spot.size * 1.5); drawSpot(); };
+// the mouse wheel zooms in and out of the big zoom, around the point under the mouse
+$('spotCanvas').addEventListener('wheel', (e) => {
+  if (!current || !current.issues[spot.k]) return;
+  e.preventDefault();
+  const lh = current.letterH || (current.quality && current.quality.letterHeightPx) || 40;
+  const sideOf = (sz) => Math.max(4 * lh, SPOT_LETTERS * lh * sz);
+  const old = sideOf(spot.size);
+  const step = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY; // lines → pixels
+  spot.size = Math.min(3, Math.max(4 / SPOT_LETTERS, spot.size * Math.exp(step * 0.0015)));
+  const now = sideOf(spot.size);
+  const r = e.currentTarget.getBoundingClientRect();
+  const fx = (e.clientX - r.left) / r.width - 0.5, fy = (e.clientY - r.top) / r.height - 0.5;
+  spot.dx = (spot.dx || 0) + fx * (old - now); spot.dy = (spot.dy || 0) + fy * (old - now);
+  if (!spot.wheelRaf) spot.wheelRaf = requestAnimationFrame(() => { spot.wheelRaf = 0; drawSpot(); });
+}, { passive: false });
 document.addEventListener('keydown', (e) => {
   if ($('spotBox').hidden) return;
   if (e.key === 'Escape') closeSpot();
@@ -1656,7 +1687,7 @@ const aiStateHtml = (st) => st.state === 'ok' ? `<span class="ai-state ok">✓ $
 async function showAiLine() {
   const [st, n, wait] = await Promise.all([aiStatus(), getRules().then((r) => r.length), pendingCount()]);
   const nc = ((await db.get('aiConflicts')) || []).length;
-  $('aiLine').innerHTML = `🤖 ${T('Local AI (Qwen)', 'בינה מקומית (Qwen)')}: ${aiStateHtml(st)} · ${T(`${n} rules learned`, `${n} כללים נלמדו`)}${wait ? ` · ${T(`${wait} explanations waiting`, `${wait} הסברים ממתינים`)}` : ''}${nc ? ` · <button class="link" data-go="library">⚠ ${T(`${nc} rules disagree`, `${nc} סתירות בין כללים`)}</button>` : ''}`;
+  $('aiLine').innerHTML = `<span class="ai-dot${st.state === 'ok' ? '' : ' off'}"></span>${st.state === 'ok' ? T('Qwen connected', 'Qwen מחובר') : st.state === 'nomodel' ? T('Qwen is not downloaded', 'Qwen לא הורד') : T('Qwen not connected', 'Qwen לא מחובר')} · ${T(`${n} rules learned`, `${n} כללים נלמדו`)}${wait ? ` · ${T(`${wait} explanations waiting`, `${wait} הסברים ממתינים`)}` : ''}${nc ? ` · <button class="link" data-go="library">⚠ ${T(`${nc} rules disagree`, `${nc} סתירות בין כללים`)}</button>` : ''}`;
 }
 async function showAiReport() {
   const el = $('aiReportLine'); if (!el) return;
@@ -1866,7 +1897,7 @@ async function explainSpots(res) {
     if (!isRed(is) || is.aiWhy) continue;
     if (current === res) $('aiReportLine').textContent = `🤖 ${T(`Qwen is explaining the red places: ${n + 1} of ${todo.length} (slow – you can keep working)`, `Qwen מסביר את המקומות האדומים: ${n + 1} מתוך ${todo.length} (לאט – אפשר להמשיך לעבוד)`)}`;
     try {
-      const r = await explainSpot({ image: spotImage(res, is), letter: is.label || '', note: is.why || is.note, kindHe: kindHe(is.kind), rules: rulesFor(rules, is), base: Math.round(BASE_SEV[is.kind] ?? 2) });
+      const r = await explainSpot({ image: spotImage(res, is), letter: is.expect || is.label || '', word: is.word, line: is.line, seen: is.seen, kind: is.kind, note: is.why || is.note, kindHe: kindHe(is.kind), rules: rulesFor(rules, is), base: Math.round(BASE_SEV[is.kind] ?? 2) });
       is.aiWhy = r.why; is.aiLevel = r.level;
     } catch { if (!(await aiOk())) break; }
     n++;
@@ -1916,7 +1947,7 @@ $('spotQGo').onclick = async () => {
     const all = await getRules();
     const near = rulesFor(all, is);
     const rules = [...near, ...all.filter((r) => !near.includes(r) && r.verdict !== 'style')].slice(0, 12);
-    const a = await askSpot({ image: spotImage(current, is), question, letter: is.label || '', note: is.why || is.note, rules });
+    const a = await askSpot({ image: spotImage(current, is), question, letter: is.expect || is.label || '', word: is.word, line: is.line, seen: is.seen, note: is.why || is.note, rules });
     if (current.issues[spot.k] === is) out.textContent = `🤖 ${a}`;
   } catch (e) { out.textContent = qwenErr(e); }
 };
@@ -1944,37 +1975,48 @@ $('sumCopy').onclick = () => copyText($('sumText').value, $('sumMsg'));
 $('sumToCert').onclick = () => { const n = $('certNotes'); n.value = (n.value ? n.value + '\n' : '') + $('sumText').value; certPreview(); $('sumMsg').textContent = T('Added to the notes ✓', 'נוסף להערות ✓'); };
 
 // ---------- 9: Qwen goes through the unsure letters first ----------
+// The app knows from the text which letter each one must be; Qwen does not guess the letter – it says whether the shape
+// fits that letter (by the sofer's rules). A mark that is not in the text: Qwen says only whether it is a letter at all.
 let guessJob = 0;
+const expectOf = (it) => (it.why !== 'extra' && it.guess ? it.guess : null);
 function showAiGuess(cell, it) {
   const el = cell.querySelector('.ai-guess'); if (!el) return;
-  el.textContent = it.aiGuess ? `🤖${it.aiGuess === 'none' ? '✗' : it.aiGuess}` : '';
+  const a = it.aiShape;
+  el.textContent = !a ? '' : a.fits === null ? (a.letter ? '🤖?' : '🤖✗') : a.fits ? '🤖✓' : '🤖!';
 }
 function showAiGuessPanel(it) {
-  const row = $('reviewAiRow'), ok = $('reviewAiOk');
-  if (!it.aiGuess) { row.hidden = ok.hidden = true; return; }
-  row.hidden = ok.hidden = false;
-  if (it.aiGuess === 'none') { row.textContent = T('🤖 Qwen thinks: not a letter', '🤖 Qwen חושב: זו לא אות'); ok.textContent = T('✓ OK – not a letter', '✓ אישור – לא אות'); ok.onclick = () => decide(null); }
-  else {
-    const agree = it.guess === it.aiGuess;
-    row.textContent = `🤖 ${T('Qwen thinks', 'Qwen חושב')}: ${it.aiGuess}${agree ? T(' – like the app', ' – כמו האפליקציה') : it.guess ? T(` (the app thought ${it.guess})`, ` (האפליקציה חשבה ${it.guess})`) : ''}`;
-    ok.textContent = T(`✓ OK, it is ${it.aiGuess}`, `✓ אישור, זו ${it.aiGuess}`); ok.onclick = () => decide(it.aiGuess);
-    if (agree) $('reviewYes').hidden = true; // one button is enough
+  const row = $('reviewAiRow'), ok = $('reviewAiOk'), a = it.aiShape, ex = expectOf(it);
+  if (!a) { row.hidden = ok.hidden = true; return; }
+  row.hidden = false; ok.hidden = true;
+  if (a.fits === null) {
+    row.textContent = a.letter ? `🤖 ${T('Qwen: it looks like a written letter, not a spot – choose which one.', 'Qwen: זה נראה כמו אות כתובה ולא כתם – בחר איזו.')}${a.why ? ` ${a.why}` : ''}`
+      : `🤖 ${T('Qwen: it looks like an ink spot, not a letter.', 'Qwen: זה נראה כמו כתם ולא אות.')}${a.why ? ` ${a.why}` : ''}`;
+    if (!a.letter) { ok.hidden = false; ok.textContent = T('✓ OK – not a letter', '✓ אישור – לא אות'); ok.onclick = () => decide(null); }
+  } else if (a.fits) {
+    row.textContent = `🤖 ${T(`Qwen: by the text this is ${ex}, and the shape fits ${ex}.`, `Qwen: לפי הנוסח זו ${ex}, והצורה מתאימה ל־${ex}.`)}${a.why ? ` ${a.why}` : ''}`;
+  } else {
+    row.textContent = `🤖 ${T(`Qwen: by the text this must be ${ex}, but something in the shape does not fit:`, `Qwen: לפי הנוסח זו אמורה להיות ${ex}, אבל משהו בצורה לא מתאים:`)} ${a.why || ''}`;
   }
 }
 async function guessReview() {
   const job = ++guessJob;
-  const todo = reviewItems.filter((it) => !it.aiGuess);
+  const todo = reviewItems.filter((it) => !it.aiShape);
   if (!todo.length || !(await aiOk())) { $('reviewAi').textContent = ''; return; }
+  const rules = await getRules().catch(() => []);
   let n = 0;
   for (const it of todo) {
     if (job !== guessJob || $('review').hidden) break;
     if (!reviewItems.includes(it)) continue;
     $('reviewAi').textContent = `🤖 ${T(`Qwen is going through the letters: ${n + 1} of ${todo.length}. Tap OK or fix.`, `Qwen עובר על האותיות: ${n + 1} מתוך ${todo.length}. לחץ אישור או תקן.`)}`;
-    try { it.aiGuess = await guessLetter({ image: viewPng(it.zoom || it.view) }); } catch { if (!(await aiOk())) break; continue; }
+    const ex = expectOf(it);
+    try {
+      it.aiShape = await checkShape({ image: viewPng(it.zoom || it.view), expect: ex, rules: ex ? rules.filter((r) => (r.letters || []).includes(ex)) : [] });
+      it.aiGuess = it.aiShape.fits === null ? (it.aiShape.letter ? '' : 'none') : it.aiShape.fits ? ex : 'nofit';
+    } catch { if (!(await aiOk())) break; continue; }
     n++;
     if (reviewItems.includes(it)) { await db.put('review', it); for (const c of $('reviewGrid').children) if (c._it === it) showAiGuess(c, it); if (reviewSel && reviewSel.it === it) showAiGuessPanel(it); }
   }
-  if (job === guessJob) $('reviewAi').textContent = n ? T('🤖 Qwen suggested a letter for each one (🤖 next to the letter).', '🤖 Qwen הציע אות לכל אחת (🤖 ליד האות).') : '';
+  if (job === guessJob) $('reviewAi').textContent = n ? T('🤖 Qwen looked at each shape (🤖✓ fits the letter of the text, 🤖! something does not fit).', '🤖 Qwen בדק כל צורה (🤖✓ מתאימה לאות שבנוסח, 🤖! משהו לא מתאים).') : '';
 }
 
 // ---------- 10: rules that disagree ----------
@@ -2390,6 +2432,12 @@ async function openJobs() {
   const body = $('jobsBody'); body.innerHTML = '';
   const secs = [['here', T('📥 With me – not checked yet', '📥 אצלי – עוד לא נבדקו')], ['checked', T('🔍 Checked – waiting for the result', '🔍 נבדקו – מחכות לתוצאה')], ['ready', T('✅ Ready to return', '✅ מוכנות להחזרה')]];
   const biz = (await db.get('business')) || {};
+  { // three counts at the top: with me now · checked · ready to return
+    const n = (st) => jobs.filter((j) => j.it.job.state === st).length;
+    const top = document.createElement('div'); top.className = 'job-sum';
+    top.innerHTML = `<div class="dark"><b>${n('here')}</b>${T('with me now', 'אצלי עכשיו')}</div><div><b>${n('checked')}</b>${T('checked', 'נבדקו')}</div><div class="ready"><b>${n('ready')}</b>${T('ready to return', 'מוכנות להחזרה')}</div>`;
+    body.appendChild(top);
+  }
   for (const [st, title] of secs) {
     const list = jobs.filter((j) => j.it.job.state === st).sort((a, b) => a.it.job.since - b.it.job.since);
     const sec = document.createElement('div'); sec.className = 'job-sec';
@@ -2654,7 +2702,7 @@ async function voiceHeard(t) {
     else {
       try {
         const is = current.issues[k], all = await getRules(), near = rulesFor(all, is);
-        const a = await askSpot({ image: spotImage(current, is), question: t, letter: is.label || '', note: is.why || is.note, rules: [...near, ...all.filter((r) => !near.includes(r) && r.verdict !== 'style')].slice(0, 12) });
+        const a = await askSpot({ image: spotImage(current, is), question: t, letter: is.expect || is.label || '', word: is.word, line: is.line, seen: is.seen, note: is.why || is.note, rules: [...near, ...all.filter((r) => !near.includes(r) && r.verdict !== 'style')].slice(0, 12) });
         if (!voice) return;
         $('voiceSt').textContent = `🤖 ${a}`;
         await sayText(a);
@@ -3361,7 +3409,96 @@ $('backupRestore').onchange = async (e) => {
   spotsChanged(); toast(T('The backup was restored ✓', 'הגיבוי שוחזר ✓')); openLibrary();
 };
 
+// ---------- photograph in parts: 3–4 photos, each with a line or two of the one before, joined into one picture ----------
+const parts = { on: false, list: [], replace: -1, joined: null, joins: [] };
+const partThumb = (img, W = 160) => { const c = document.createElement('canvas'); c.width = W; c.height = Math.round((img.height * W) / img.width); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.7); };
+function partsReset() { parts.on = false; parts.list = []; parts.replace = -1; parts.joined = null; parts.joins = []; }
+function showPartsCam() {
+  const on = parts.on && !$('camera').hidden;
+  $('partsBar').hidden = !parts.on; $('partsShootBtn').classList.toggle('on', parts.on);
+  if (!parts.on) { $('partsGhost').hidden = true; return; }
+  const n = parts.list.length, at = parts.replace >= 0 ? parts.replace : n;
+  $('partsCamTitle').textContent = parts.replace >= 0
+    ? `צילום בחלקים – מצלם שוב את חלק ${at + 1}`
+    : n ? `חלק ${n + 1}: צלם את ההמשך, עם שורה או שתיים מהחלק הקודם (למעלה רואים את סוף החלק הקודם)` : 'חלק 1: צלם את החלק העליון של המזוזה';
+  $('partsCamStrip').innerHTML = parts.list.map((p, i) => `<figure><img src="${p.thumb}" alt=""><figcaption>${i + 1}</figcaption></figure>`).join('');
+  $('partsJoin').hidden = n < 2 || parts.replace >= 0;
+  $('partsJoin').textContent = `חבר את ${n} החלקים לתמונה אחת ←`;
+  // the end of the part above, faint at the top of the camera: so the next photo starts a line or two before it ends
+  const prev = parts.list[at - 1];
+  $('partsGhost').hidden = !prev || !on; if (prev) $('partsGhost').src = prev.tail;
+}
+function partTail(img) { // the bottom 18% of a photo, for the faint guide at the top of the camera
+  const W = 480, h = Math.round((img.height * W) / img.width), t = Math.round(h * 0.18);
+  const c = document.createElement('canvas'); c.width = W; c.height = t;
+  c.getContext('2d').drawImage(img, 0, img.height * (1 - t / h), img.width, img.height * (t / h), 0, 0, W, t);
+  return c.toDataURL('image/jpeg', 0.7);
+}
+/** A photo (from the camera, a file or the scanner) while photographing in parts. */
+function addPart(img) {
+  const p = { img, thumb: partThumb(img), tail: partTail(img) };
+  if (parts.replace >= 0) { parts.list[parts.replace] = p; parts.replace = -1; joinParts(); return; }
+  parts.list.push(p);
+  if (parts.list.length >= 6) { joinParts(); return; }
+  startCapture(state.mode, true);
+}
+$('partsShootBtn').onclick = async () => {
+  parts.on = !parts.on; if (!parts.on) partsReset();
+  autoShoot = parts.on ? false : ((await db.get('autoShoot')) ?? true); showAuto(); showPartsCam();
+  if (parts.on) toast('צילום בחלקים: צלם 3–4 תמונות מלמעלה למטה. כל תמונה צריכה להכיל שורה או שתיים מהתמונה הקודמת.');
+};
+$('partsCancel').onclick = async () => { partsReset(); autoShoot = (await db.get('autoShoot')) ?? true; showAuto(); showPartsCam(); };
+$('partsJoin').onclick = () => { stopCamera(); joinParts(); };
+$('partsHomeBtn').onclick = () => { partsReset(); parts.on = true; state.target = null; show('who'); };
+$('partsMore').onclick = () => { parts.joined = null; startCapture(state.mode, true); };
+$('partsRestart').onclick = () => { parts.list = []; parts.replace = -1; parts.joined = null; startCapture(state.mode, true); };
+$('partsOk').onclick = () => { const c = parts.joined; if (!c) return; partsReset(); process(c); };
+async function joinParts() {
+  stopCamera();
+  show('busy', false);
+  $('busyMsg').textContent = `מחבר ${parts.list.length} תמונות לתמונה אחת…`;
+  await new Promise((r) => setTimeout(r, 30));
+  let out;
+  try { out = stitchParts(parts.list.map((p) => p.img)); } catch (e) { alert(`לא הצלחתי לחבר את התמונות: ${e.message}`); startCapture(state.mode, true); return; }
+  parts.joined = out.canvas; parts.joins = out.joins;
+  show('parts', false);
+  $('title').textContent = TITLES.parts;
+  const pc = $('partsCanvas'); pc.width = Math.min(1200, out.canvas.width); pc.height = Math.round((out.canvas.height * pc.width) / out.canvas.width);
+  const k = pc.width / out.canvas.width, x = pc.getContext('2d');
+  x.drawImage(out.canvas, 0, 0, pc.width, pc.height);
+  x.setLineDash([12, 8]); x.lineWidth = 3;
+  out.joins.forEach((j, i) => { x.strokeStyle = j.ok ? 'rgba(47,107,58,.9)' : 'rgba(179,38,30,.95)'; x.beginPath(); x.moveTo(0, j.y * k); x.lineTo(pc.width, j.y * k); x.stroke(); x.setLineDash([]); x.fillStyle = j.ok ? '#2F6B3A' : '#B3261E'; x.fillRect(4, j.y * k - 13, 30, 26); x.fillStyle = '#fff'; x.font = 'bold 16px Assistant, sans-serif'; x.fillText(`${i + 1}`, 14, j.y * k + 6); x.setLineDash([12, 8]); });
+  const bad = new Set(out.joins.map((j, i) => (j.ok ? -1 : i)).filter((i) => i >= 0));
+  $('partsStrip').innerHTML = parts.list.map((p, i) => `<figure class="${bad.has(i - 1) ? 'bad' : ''}"><img src="${p.thumb}" alt=""><figcaption>${i + 1}</figcaption><button type="button" data-redo="${i}">צלם שוב</button></figure>`).join('');
+  for (const b of $('partsStrip').querySelectorAll('[data-redo]')) b.onclick = () => redoPart(Number(b.dataset.redo));
+  const WHY = { nomatch: 'לא מצאתי את אותן שורות בשתי התמונות – אולי אין חפיפה ביניהן (חסרה שורה).', weak: 'ההתאמה בין התמונות חלשה – ייתכן ששורה מופיעה פעמיים או חסרה.', double: 'החיבור יכול להתאים גם שורה אחת למעלה או למטה – ייתכן ששורה מופיעה פעמיים או חסרה.', small: 'החפיפה בין התמונות קטנה מאוד – ייתכן שחסרה שורה.', same: 'שתי התמונות כמעט זהות – אולי צולם אותו חלק פעמיים.' };
+  $('partsNotes').innerHTML = out.joins.map((j, i) => `<div class="note parts-note ${j.ok ? 'good' : 'bad'}" data-j="${i}"><b>חיבור ${i + 1} (בין חלק ${i + 1} לחלק ${i + 2}):</b> ${j.ok ? 'נראה טוב' : WHY[j.why] || 'לא בטוח'}<div class="ai small"></div><div class="row"${j.ok ? ' hidden' : ''}><button type="button" data-redo="${i + 1}">📷 צלם שוב את חלק ${i + 2}</button><button type="button" data-fine="${i}">זה בסדר</button></div></div>`).join('');
+  for (const b of $('partsNotes').querySelectorAll('[data-redo]')) b.onclick = () => redoPart(Number(b.dataset.redo));
+  for (const b of $('partsNotes').querySelectorAll('[data-fine]')) b.onclick = () => { const n = b.closest('.parts-note'); n.classList.remove('bad'); n.classList.add('good'); b.parentElement.hidden = true; };
+  checkJoinsWithQwen(out);
+}
+function redoPart(i) { parts.on = true; parts.replace = i; parts.joined = null; startCapture(state.mode, true); }
+let joinJob = 0;
+async function checkJoinsWithQwen(out) {
+  const my = ++joinJob;
+  if (!(await aiOk())) return;
+  for (const [i, j] of out.joins.entries()) {
+    if (my !== joinJob || $('parts').hidden) return;
+    const el = $('partsNotes').querySelector(`[data-j="${i}"]`); if (!el) continue;
+    const ai = el.querySelector('.ai'); ai.textContent = '🤖 Qwen בודק את החיבור…';
+    try {
+      const r = await joinCheck({ image: joinImage(out.canvas, j.y), n: i + 1 });
+      if (my !== joinJob) return;
+      // the app's own match is measured exactly; when it is very strong, Qwen's doubt is a note to look at, not a red join
+      const sure = j.ok && j.score >= 0.8;
+      ai.textContent = `🤖 Qwen: ${r.say}${r.bad ? (sure ? ' (ההתאמה שהאפליקציה מדדה חזקה מאוד – הסתכל בעין על הקו האדום.)' : ` – כדאי לצלם שוב את חלק ${i + 2}.`) : ''}`;
+      if (r.bad && !sure) { el.classList.remove('good'); el.classList.add('bad'); el.querySelector('.row').hidden = false; }
+    } catch { ai.textContent = ''; if (!(await aiOk())) return; }
+  }
+}
+
 // for automatic testing only (open index.html?dev)
+if (location.search.includes('dev')) window.__stitch = (imgs) => stitchParts(imgs);
 if (location.search.includes('dev')) window.__checkImage = (img, mode = 'check') => { state.mode = mode; if (mode !== 'check') state.target = null; return process(img); };
 
 init();

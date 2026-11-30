@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#1d2b3a">
+  <meta name="theme-color" content="#F1E6CC">
   <title>Mezuzah Checker</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -23,31 +23,43 @@
 <main>
   <!-- HOME -->
   <section id="home" class="screen">
-    <a id="pcLink" class="button pc-link" href="pc.html" hidden data-he="🖥 בודק מזוזות – מחשב (כל הבדיקות, לקוחות, אימון)">🖥 Mezuzah Checker – PC (all checks, customers, training)</a>
-    <div id="refWarn" class="note warn" hidden>Please confirm the reference text before the first check. <button class="link" data-go="reference">Open reference text</button></div>
+    <div class="home-frame" aria-hidden="true"></div>
+    <div class="home-top">
+      <span class="bsd">בס״ד</span>
+      <span id="homeDate" class="home-date"></span>
+      <button class="gear" data-go="settings" type="button" aria-label="הגדרות" title="הגדרות"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    </div>
+    <div class="home-title">
+      <h2 class="brand">בודק מזוזות</h2>
+      <div class="orn" aria-hidden="true"><i></i><b></b><i></i></div>
+      <p>כלי עזר לסופר סת״ם · ההכרעה תמיד שלך</p>
+    </div>
+    <div id="refWarn" class="note warn" hidden><span data-he="נא לאשר את נוסח המזוזה לפני הבדיקה הראשונה.">Please confirm the reference text before the first check.</span> <button class="link" data-go="reference" data-he="לפתיחת הנוסח">Open reference text</button></div>
     <div id="dueBanner" class="note warn" hidden></div>
     <div id="resumeBox" class="note warn resume" hidden></div>
     <div id="jobBanner" class="note warn" hidden></div>
     <div id="backupNote" class="note warn" hidden></div>
-    <div class="check-row">
-      <button class="big primary" id="checkBtn">📷 Check a mezuzah</button>
-      <button class="big" id="spotFixBtn" data-he="🎯 בדיקת מזוזה נקודתית">🎯 Spot check after a fix</button>
+    <button class="hero" id="checkBtn" type="button"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3v12H4z"/><circle cx="12" cy="13" r="4"/></svg><span><b>בדיקת מזוזה</b><small>צילום, סריקה או קובץ</small></span></button>
+    <div class="tiles">
+      <button class="tile" id="partsHomeBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="1"/><path d="M5 9h14M5 15h14" stroke-dasharray="2 2"/></svg><span class="t-title">צילום בחלקים</span><span class="t-sub">3–4 תמונות שמתחברות לאחת</span></button>
+      <button class="tile" id="spotFixBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5M11 8v6M8 11h6"/></svg><span class="t-title">בדיקה נקודתית</span><span class="t-sub">לפני ואחרי תיקון</span></button>
+      <button class="tile" id="lightBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg><span class="t-title">בדיקה מול אור</span><span class="t-sub">חורים וסדקים</span></button>
+      <button class="tile" data-go="library" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z"/></svg><span class="t-title">ספרייה ובינה</span><span class="t-sub">אותיות וכללים</span></button>
+      <button class="tile" data-go="jobs" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg><span class="t-title">עבודות <span id="jobCount" class="badge" hidden>0</span></span><span class="t-sub">מזוזות שאצלי</span></button>
+      <button class="tile" data-go="customers" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/></svg><span class="t-title">לקוחות ותזכורות <span id="dueCount" class="badge" hidden>0</span></span><span class="t-sub">כרטיסים ומועדים</span></button>
+      <button class="tile" data-go="review" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span class="t-title">אותיות לבדיקה <span id="reviewCount" class="badge">0</span></span><span class="t-sub">אותיות שהבינה לא בטוחה בהן</span></button>
+      <button class="tile" id="learnBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/></svg><span class="t-title">ללמד ממזוזה</span><span class="t-sub">מזוזה כשרה מלמדת אותיות</span></button>
+      <button class="tile" data-go="history" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="t-title">היסטוריה</span><span class="t-sub">כל הבדיקות</span></button>
+      <button class="tile" data-go="reference" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 4h11a2 2 0 0 1 2 2v12a2 2 0 0 0 2 2H8a2 2 0 0 1-2-2z"/><path d="M6 4a2 2 0 0 0-2 2v2h2M9 9h7M9 13h7"/></svg><span class="t-title">נוסח המזוזה</span><span class="t-sub">הנוסח שמשווים אליו</span></button>
+      <button class="tile" id="askCustBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M10 9.5a2 2 0 1 1 2.5 1.9V12M12 14h.01"/></svg><span class="t-title">שאל על לקוח</span><span class="t-sub">Qwen עונה מתוך הבדיקות</span></button>
     </div>
-    <button class="big" id="lightBtn" data-he="🔦 בדיקה מול האור (חורים וסדקים)">🔦 Light-through check (holes and cracks)</button>
-    <button class="big" data-go="jobs" data-he="📋 עבודות – מזוזות שאצלי <span id=&quot;jobCount&quot; class=&quot;badge&quot; hidden>0</span>">📋 Jobs – mezuzot with me <span id="jobCount" class="badge" hidden>0</span></button>
-    <button class="big" data-go="customers">👥 Customers &amp; reminders <span id="dueCount" class="badge" hidden>0</span></button>
-    <button class="big" id="learnBtn">🧠 Learn from a mezuzah</button>
-    <button class="big" data-go="review">📝 Review unsure letters <span id="reviewCount" class="badge">0</span></button>
-    <div class="row">
-      <button data-go="library">📚 Library &amp; AI</button>
-      <button data-go="history">🕘 History</button>
-      <button data-go="reference">📜 Reference text</button>
-    </div>
-    <button class="big" id="askCustBtn" data-he="🤖 שאל על לקוח">🤖 Ask about a customer</button>
     <div id="aiDailyBox" class="note" hidden></div>
-    <div id="homeStatus" class="small"></div>
-    <div id="aiLine" class="small"></div>
-    <p class="disclaimer">This app never decides whether a mezuzah is kosher. It only points to places for the sofer to check.</p>
+    <div id="homeStatus" class="small home-status"></div>
+    <div class="home-foot">
+      <span id="aiLine" class="small"></span>
+      <a id="pcLink" class="pc-link" href="pc.html" hidden>בודק מזוזות מחשב</a>
+    </div>
+    <p class="disclaimer" data-he="האפליקציה אף פעם לא מחליטה אם המזוזה כשרה. היא רק מראה מקומות שהסופר צריך לבדוק.">This app never decides whether a mezuzah is kosher. It only points to places for the sofer to check.</p>
     <p id="appVer" class="app-ver"></p>
   </section>
 
@@ -106,10 +118,17 @@
         <span id="stLevel" class="chip">Level</span>
         <span id="stKlaf" class="chip" data-he="קלף ?">Klaf ?</span>
       </div>
+      <img id="partsGhost" class="parts-ghost" alt="" hidden>
       <div id="camFlash" class="cam-flash" hidden></div>
       <div id="camTip" class="cam-tip">Lay the klaf flat, fill the frame, hold the phone straight above it.</div>
     </div>
+    <div id="partsBar" class="parts-cam" hidden>
+      <div class="parts-cam-top"><b id="partsCamTitle"></b><button id="partsCancel" type="button" class="link">ביטול צילום בחלקים</button></div>
+      <div id="partsCamStrip" class="parts-strip mini"></div>
+      <button id="partsJoin" type="button" class="primary" hidden>חבר את החלקים לתמונה אחת ←</button>
+    </div>
     <div class="cam-buttons">
+      <button id="partsShootBtn" class="round" type="button" aria-label="צילום בחלקים" title="צילום בחלקים">🧩</button>
       <button id="torchBtn" class="round" aria-label="Light">💡</button>
       <button id="shootBtn" class="shoot" aria-label="Take photo"></button>
       <label class="round" aria-label="Choose photo" title="Choose photo">🖼<input id="pickFile" type="file" accept="image/*,application/pdf,.pdf,.heic,.heif,.tif,.tiff,.bmp,.gif,.webp" hidden></label>
@@ -143,6 +162,20 @@
   </section>
 
   <!-- SPOT CHECK: one place, before and after the fix -->
+  <section id="parts" class="screen" hidden>
+    <p class="small">האפליקציה חיברה את התמונות לתמונה אחת (בלי בינה – לפי הכתב שחוזר בין תמונה לתמונה). הקווים האדומים הם החיבורים. בדוק שאף שורה לא מופיעה פעמיים ושלא חסרה שורה.</p>
+    <div id="partsStrip" class="parts-strip"></div>
+    <div id="partsNotes"></div>
+    <div class="parts-joined-wrap"><canvas id="partsCanvas" class="parts-joined"></canvas></div>
+    <div class="row wrap">
+      <button id="partsOk" type="button" class="primary big">✓ זה בסדר, המשך לבדיקה</button>
+    </div>
+    <div class="row wrap">
+      <button id="partsMore" type="button">＋ הוסף עוד חלק</button>
+      <button id="partsRestart" type="button">📷 התחל מחדש</button>
+    </div>
+  </section>
+
   <section id="spotfix" class="screen" hidden>
     <p class="small" data-he="אחרי שתיקנת אות: בחר את הבדיקה ואת המקום, צלם רק את המקום הזה מקרוב, והאפליקציה תשווה לפני ואחרי ותגיד אם האות נראית טובה עכשיו. ההחלטה תמיד שלך.">After fixing a letter: choose the check and the place, photograph only that place up close, and the app compares before and after. You decide.</p>
     <label class="field"><span data-he="הבדיקה">The check</span> <select id="sfScan"></select></label>
@@ -403,21 +436,10 @@
     <h2>Marked places</h2>
     <div id="spotInfo" class="small"></div>
     <div id="spotList" class="spot-list"></div>
-    <h2>Business details (for certificates)</h2>
-    <label class="field">Business name <input id="bizName" autocomplete="organization"></label>
-    <label class="field">Sofer's name <input id="bizSofer" autocomplete="name"></label>
-    <label class="field">Phone <input id="bizPhone" type="tel" autocomplete="tel"></label>
-    <label class="field">Address <input id="bizAddress" autocomplete="street-address"></label>
-    <label class="field">Extra line (e.g. certification) <input id="bizExtra"></label>
-    <div class="row"><button id="bizSave" class="primary">Save business details</button></div>
-    <h2>PC sync</h2>
-    <div id="syncInfo" class="small"></div>
-    <label class="field">Pairing code (shown in the PC program window)
-      <input id="pairCode" dir="ltr" placeholder="ABCD-1234" autocomplete="off" autocapitalize="characters"></label>
-    <label class="field">PC address <span class="small">(leave empty when the app was opened from the PC)</span>
-      <input id="pcUrl" dir="ltr" placeholder="https://my-pc.tail1234.ts.net" inputmode="url" autocomplete="off"></label>
-    <div class="row"><button id="syncSave" class="primary">Save &amp; sync now</button></div>
-    <p class="small">Every check and its sure letters are sent to the PC by themselves – right away, or later when the PC can be reached. The PC trains the AI and sends the better AI back.</p>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="settings" class="screen" hidden>
     <h2>Settings</h2>
     <label>Crack check sensitivity: <b id="sensLbl"></b>
       <input type="range" id="sens" min="0.1" max="0.45" step="0.05"></label>
@@ -444,6 +466,21 @@
     <div id="backupInfo" class="small"></div>
     <div class="row wrap"><button id="backupPick" type="button" data-he="📁 בחר תיקייה לגיבוי">📁 Choose a backup folder</button><button id="backupNow" type="button" data-he="💾 גבה עכשיו">💾 Back up now</button><label class="file-btn"><span data-he="⬆ שחזר מגיבוי">⬆ Restore from a backup</span><input id="backupRestore" type="file" accept=".json,application/json" hidden></label></div>
     <div id="backupPcRow" class="row" hidden><input id="backupPcDir" dir="ltr" placeholder="/media/usb/backup  או  E:\backup" autocomplete="off"><button id="backupPcSave" type="button" data-he="שמור תיקייה במחשב">Save PC folder</button></div>
+    <h2>Business details (for certificates)</h2>
+    <label class="field">Business name <input id="bizName" autocomplete="organization"></label>
+    <label class="field">Sofer's name <input id="bizSofer" autocomplete="name"></label>
+    <label class="field">Phone <input id="bizPhone" type="tel" autocomplete="tel"></label>
+    <label class="field">Address <input id="bizAddress" autocomplete="street-address"></label>
+    <label class="field">Extra line (e.g. certification) <input id="bizExtra"></label>
+    <div class="row"><button id="bizSave" class="primary">Save business details</button></div>
+    <h2>PC sync</h2>
+    <div id="syncInfo" class="small"></div>
+    <label class="field">Pairing code (shown in the PC program window)
+      <input id="pairCode" dir="ltr" placeholder="ABCD-1234" autocomplete="off" autocapitalize="characters"></label>
+    <label class="field">PC address <span class="small">(leave empty when the app was opened from the PC)</span>
+      <input id="pcUrl" dir="ltr" placeholder="https://my-pc.tail1234.ts.net" inputmode="url" autocomplete="off"></label>
+    <div class="row"><button id="syncSave" class="primary">Save &amp; sync now</button></div>
+    <p class="small">Every check and its sure letters are sent to the PC by themselves – right away, or later when the PC can be reached. The PC trains the AI and sends the better AI back.</p>
     <details><summary>Danger zone</summary>
       <button id="clearLib" class="danger">Delete all library letters</button>
       <button id="clearReview" class="danger">Delete all unsure letters</button>

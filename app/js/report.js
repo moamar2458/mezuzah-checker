@@ -8,8 +8,8 @@ export function sortIssues(issues, letterH = 40) {
 
 /** Red = to check; green = you answered kosher, or it is like a place you said is kosher; orange = mehudar problem. */
 export function markColor(is) {
-  if (is.answer) return is.answer.verdict === 'kosher' ? '#0a8f3c' : is.answer.verdict === 'mehudar' ? '#c77700' : '#e00000';
-  return is.okLike ? '#0a8f3c' : '#e00000';
+  if (is.answer) return is.answer.verdict === 'kosher' ? '#2F6B3A' : is.answer.verdict === 'mehudar' ? '#8A5A1E' : '#B3261E';
+  return is.okLike ? '#2F6B3A' : '#B3261E';
 }
 
 /**

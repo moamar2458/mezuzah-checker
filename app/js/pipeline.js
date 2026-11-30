@@ -209,10 +209,12 @@ export function analyze(rgbaIn, wIn, hIn, opts) {
         let top = 0; g.probs.forEach((p, c) => { if (p > g.probs[top]) top = c; });
         const cc = (model.meta && model.meta.classCounts) || null;
         const knows = (c) => !cc || cc[c] >= 30; // only judge shapes the AI has seen often in real mezuzot
-        if (LETTERS[top] !== r.ch && g.probs[top] > 0.75 && g.probs[LETTER_INDEX[r.ch]] < 0.15 && knows(top) && knows(LETTER_INDEX[r.ch])) {
-          g.wrong = true;
-          add(x, y, rr, T(`Looks like ${name(LETTERS[top])}, but the text has ${name(r.ch)} (word ${r.wordText}) - check`, `נראית כמו ${name(LETTERS[top])}, אבל בנוסח ${name(r.ch)} (מילה ${r.wordText}) - לבדוק`), 'wrong', { refIndex: r.index, li: s.i[0], label: r.ch });
-        }
+        // the text says which letter must be here; when the letter AI clearly sees another letter, that is a red place
+        if (LETTERS[top] !== r.ch && g.probs[top] > 0.65 && g.probs[LETTER_INDEX[r.ch]] < 0.2 && knows(top) && knows(LETTER_INDEX[r.ch])) {
+          g.wrong = true; g.seen = LETTERS[top];
+          add(x, y, rr, T(`Should be ${name(r.ch)}, looks like ${name(LETTERS[top])} (word ${r.wordText}) - check`, `אמורה להיות ${r.ch}, נראית כמו ${LETTERS[top]} (מילה ${r.wordText}) - לבדוק`), 'wrong', { refIndex: r.index, li: s.i[0], label: r.ch, seen: LETTERS[top],
+            why: T(`should be ${r.ch}, looks like ${LETTERS[top]}`, `אמורה להיות ${r.ch}, נראית כמו ${LETTERS[top]}`) });
+        } else if (LETTERS[top] !== r.ch && g.probs[top] > 0.5) g.seen = LETTERS[top];
       } else if (s.score < -3) {
         add(x, y, rr, T(`Shape looks unusual for ${name(r.ch)} (word ${r.wordText}) - check`, `צורה לא רגילה ל־${name(r.ch)} (מילה ${r.wordText}) - לבדוק`), 'shape', { refIndex: r.index, li: s.i[0], label: r.ch });
       }
@@ -367,7 +369,12 @@ export function analyze(rgbaIn, wIn, hIn, opts) {
     if (!g || g.line === undefined) { let bd = Infinity; for (const o of letters) { if (o.line === undefined) continue; const d = Math.abs((o.y0 + o.y1) / 2 - is.y) * 3 + Math.abs((o.x0 + o.x1) / 2 - is.x); if (d < bd) { bd = d; g = o; } } }
     if (g && g.line !== undefined) is.line = g.line + 1;
     const j = is.refIndex ?? (g && g.op === 'M' ? g.ref : null);
-    if (j !== null && j !== undefined && ref[j]) is.word = ref[j].wordText;
+    if (j !== null && j !== undefined && ref[j]) {
+      is.word = ref[j].wordText;
+      // the letter that must be here by the text of the mezuzah – Qwen is told it, and never guesses it
+      if (is.kind !== 'space') is.expect = ref[j].ch;
+    }
+    if (!is.seen && g && g.seen && is.expect && g.seen !== is.expect) is.seen = g.seen;
   };
   for (const is of issues) placeOf(is);
   for (const list of Object.values(styleIssues || {})) for (const is of list) placeOf(is);
