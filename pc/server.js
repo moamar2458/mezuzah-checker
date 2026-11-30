@@ -19,6 +19,7 @@ import { LETTERS, LETTER_INDEX } from '../app/js/reference.js';
 import { modelTrusted, MIN_REAL } from '../app/js/pipeline.js';
 import { printedCheck } from '../app/js/fraud.js';
 import { parseReference } from '../app/js/reference.js';
+import * as escl from './escl.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const arg = (name, def) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : def; };
@@ -28,6 +29,7 @@ const APP = path.join(here, '..', 'app');
 const LAN = process.argv.includes('--lan');
 const AUTO_MIN = Number(process.env.MZ_MIN_REAL || MIN_REAL); // real letters needed before training starts by itself
 const AUTO_EVERY = Number(process.env.MZ_TRAIN_EVERY || 300); // retrain after this many new letters
+const OLLAMA = (process.env.OLLAMA_HOST && /^https?:/.test(process.env.OLLAMA_HOST) ? process.env.OLLAMA_HOST : 'http://127.0.0.1:11434').replace(/\/+$/, '');
 const EPOCHS = Number(arg('--epochs', process.env.MZ_EPOCHS || 10));
 
 const types = {
@@ -167,10 +169,21 @@ const tools = { scan: false, pdf: false };
 run('scanimage', ['--version'], { timeout: 8000 }).then(() => { tools.scan = true; }).catch(() => {});
 run('pdftoppm', ['-v'], { timeout: 8000 }).then(() => { tools.pdf = true; }).catch((e) => { if (e.code !== 'ENOENT') tools.pdf = true; });
 let scannerCache = null; // { at, list }
-async function listScanners() {
-  if (scannerCache && Date.now() - scannerCache.at < 30000) return scannerCache.list;
-  const out = String(await run('scanimage', ['-f', '%d|%v %m%n', '-L'], { timeout: 40000 }));
-  const list = out.split('\n').map((l) => l.trim()).filter((l) => l.includes('|')).map((l) => { const [id, ...n] = l.split('|'); return { id, name: n.join('|').trim() || id }; });
+const scannerFile = path.join(DATA, 'scanners.json'); // Wi-Fi scanners the sofer typed the address of
+const savedScanners = () => { try { return JSON.parse(fs.readFileSync(scannerFile, 'utf8')); } catch { return []; } };
+/** Wi-Fi scanners (eSCL, built in) + scanners of the SANE program (USB and network), when it is installed. */
+async function listScanners(fresh = false) {
+  if (!fresh && scannerCache && Date.now() - scannerCache.at < 30000) return scannerCache.list;
+  const [wifi, sane, saved] = await Promise.all([
+    escl.discover(3000).catch(() => []),
+    tools.scan ? run('scanimage', ['-f', '%d|%v %m%n', '-L'], { timeout: 40000 }).then((out) => String(out).split('\n').map((l) => l.trim()).filter((l) => l.includes('|'))
+      .map((l) => { const [id, ...n] = l.split('|'); return { id, name: n.join('|').trim() || id }; })).catch(() => []) : [],
+    Promise.all(savedScanners().map((a) => escl.probe(a).catch(() => null))),
+  ]);
+  const list = [];
+  for (const d of [...wifi, ...saved.filter(Boolean)]) if (!list.some((x) => x.url === d.url)) list.push(d);
+  // the same Wi-Fi scanner through SANE (airscan / escl) is not shown twice
+  for (const d of sane) if (!(/^(airscan|escl):/i.test(d.id) && list.length)) list.push(d);
   scannerCache = { at: Date.now(), list };
   return list;
 }
@@ -270,7 +283,7 @@ async function api(req, res, p) {
   const user = config.users.find((u) => u.code === String(req.headers['x-pair-code'] || '').toUpperCase());
   if (!user) return send(res, 401, { error: 'Wrong or missing pairing code' });
   const m = req.method;
-  if (p === '/api/ping') return send(res, 200, { ok: true, server: 'mezuzah-pc', letters: library.length, model: state.currentModel, role: user.role, name: user.name, spots: spotsVer, scan: tools.scan && user.role === 'owner', pdf: tools.pdf && user.role === 'owner' });
+  if (p === '/api/ping') return send(res, 200, { ok: true, server: 'mezuzah-pc', letters: library.length, model: state.currentModel, role: user.role, name: user.name, spots: spotsVer, scan: user.role === 'owner', pdf: tools.pdf && user.role === 'owner' });
   if (p === '/api/marks' && m === 'POST') { const b = await readBody(req, 2e6); const r = setMarks(b, user, safeId(b.device)); return send(res, r.error ? 400 : 200, r); }
   if (p === '/api/spots' && m === 'GET') return send(res, 200, Object.values(marks).map(({ uid, label, zoom, marks: mk }) => ({ uid, label, zoom, marks: mk })));
 
@@ -282,17 +295,48 @@ async function api(req, res, p) {
   }
 
   // the scanner connected to this PC, and PDF files (first page) – for the owner only
-  if (p === '/api/scanners' && m === 'GET') {
-    if (!tools.scan) return send(res, 200, { ok: false, error: 'no-sane' });
-    try { return send(res, 200, { ok: true, list: await listScanners() }); } catch (e) { return send(res, 200, { ok: false, error: e.text || e.message }); }
+  if (p === '/api/scanners' && m === 'GET' && user.role === 'owner') {
+    const q = new URL(req.url, 'http://x').searchParams;
+    try { return send(res, 200, { ok: true, list: await listScanners(q.has('fresh')), sane: tools.scan }); } catch (e) { return send(res, 200, { ok: false, error: e.text || e.message }); }
   }
-  if (p === '/api/scan' && m === 'POST') {
-    if (!tools.scan) return send(res, 400, { error: 'no-sane' });
+  if (p === '/api/scanners' && m === 'POST' && user.role === 'owner') {
+    // the sofer typed the scanner's address (shown on the printer's screen / its network page)
+    const b = await readBody(req, 1e4);
+    const addr = String(b.address || '').trim();
+    if (!/^[\w.:\/\-\[\]]{3,120}$/.test(addr)) return send(res, 400, { error: 'bad address' });
+    const d = await escl.probe(addr).catch(() => null);
+    if (!d) return send(res, 200, { ok: false, error: 'no-scanner' });
+    const list = savedScanners().filter((a) => a !== addr); list.push(addr);
+    fs.writeFileSync(scannerFile, JSON.stringify(list.slice(-10)));
+    scannerCache = null;
+    return send(res, 200, { ok: true, device: d });
+  }
+  if (p === '/api/scan' && m === 'POST' && user.role === 'owner') {
     const b = await readBody(req, 1e4);
     const dpi = [150, 200, 300, 400, 600, 800, 1200].includes(Number(b.dpi)) ? Number(b.dpi) : 600;
     const dev = typeof b.device === 'string' && /^[\w:.\-\/@%=?&+,\[\] ]{1,200}$/.test(b.device) ? b.device : '';
+    if (dev.startsWith('escl:')) {
+      // only a scanner that was found or typed in – never any address a page sends
+      const known = (scannerCache ? scannerCache.list : await listScanners()).find((d) => d.id === dev);
+      if (!known) return send(res, 400, { error: 'Unknown scanner – look for scanners again' });
+      if (scanning) return send(res, 409, { error: 'The scanner is busy' });
+      scanning = true;
+      try { const r = await escl.scan(known.url, dpi); log(`Scanned a page over Wi-Fi (${r.dpi} dpi).`); return send(res, 200, r.data, r.type); }
+      catch (e) { return send(res, 500, { error: e.message }); }
+      finally { scanning = false; }
+    }
+    if (!tools.scan) return send(res, 400, { error: 'no-sane' });
     try { const png = await scanPage(dev, dpi); log(`Scanned a page (${dpi} dpi).`); return send(res, 200, png, 'image/png'); }
     catch (e) { return send(res, 500, { error: e.killed ? 'The scanner took too long' : (e.text || e.message) }); }
+  }
+  // the local AI (Ollama + Qwen on this PC), for the phone: only these two calls are passed on
+  if ((p === '/api/ai/api/tags' && m === 'GET') || (p === '/api/ai/api/chat' && m === 'POST')) {
+    if (user.role !== 'owner') return send(res, 403, { error: 'owner only' });
+    const body = m === 'POST' ? JSON.stringify(await readBody(req, 20e6)) : null;
+    try {
+      const r = await fetch(`${OLLAMA}${p.slice(7)}`, { method: m, headers: body ? { 'Content-Type': 'application/json' } : {}, body, signal: AbortSignal.timeout(m === 'POST' ? 900000 : 4000) });
+      return send(res, r.status, Buffer.from(await r.arrayBuffer()), 'application/json');
+    } catch { return send(res, 502, { error: 'The local AI (Ollama) is not running on the PC' }); }
   }
   if (p === '/api/pdf' && m === 'POST') {
     if (!tools.pdf) return send(res, 400, { error: 'no-pdftoppm' });
@@ -393,6 +437,7 @@ async function api(req, res, p) {
     try {
       const mt = JSON.parse(await fsp.readFile(f, 'utf8'));
       if (STYLE_IDS.includes(b.style)) { mt.style = b.style; setScanStyle(uid, b.style); }
+      if (typeof b.styleWhy === 'string') { mt.styleWhy = b.styleWhy.slice(0, 600); mt.styleFrom = STYLE_IDS.includes(b.styleFrom) ? b.styleFrom : null; }
       if (b.level) mt.level = b.level;
       if (Array.isArray(b.issues)) mt.issues = b.issues.slice(0, 500);
       await fsp.writeFile(f, JSON.stringify(mt));
@@ -464,6 +509,8 @@ const server = http.createServer(async (req, res) => {
         res.setHeader('Access-Control-Allow-Headers', 'x-pair-code, content-type');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
         res.setHeader('Access-Control-Max-Age', '86400');
+        // Chrome asks before a web page may talk to a program on this computer (Private / Local Network Access)
+        if (req.headers['access-control-request-private-network']) res.setHeader('Access-Control-Allow-Private-Network', 'true');
         if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
       }
       return await api(req, res, p);

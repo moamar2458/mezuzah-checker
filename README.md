@@ -218,3 +218,14 @@ app/js/pipeline.js    whole check          app/js/nn.js        the small AI
 app/js/library.js     learning library     app/js/camera.js    live camera helper
 app/js/spots.js       marked places        app/js/i18n.js      Hebrew / English
 ```
+
+## Local AI (Qwen) – learning from your words
+- When you explain an answer on a marked place (kosher / not kosher / mehudar), or why you changed the ktav, the words and a picture of the letter go to **Qwen in Ollama on your PC** (`http://127.0.0.1:11434`, model `qwen3.5:4b`). Qwen turns them into one short rule. The rules are kept on the device (Library & AI → Local AI) and written next to matching places (📏) in later checks.
+- On a phone, Qwen is reached through the PC program (`/api/ai/...`, owner only). Not connected → everything works as before, and the explanations wait until Qwen is connected.
+- The site `https://moamar2458.github.io` must be allowed in Ollama (`OLLAMA_ORIGINS`). The installers do it: `app/install/install-ai-ubuntu.sh` and `app/install/install-ai-windows.bat` (button "התקן בינה מלאכותית").
+
+## Wi-Fi scanner (eSCL)
+The PC program talks to Wi-Fi scanners itself (eSCL / AirScan, e.g. HP DeskJet/OfficeJet 5200), found automatically on the network or by typing the scanner's address. No SANE needed; works from any browser.
+
+## Firefox
+Firefox's fingerprinting protection changes canvas pixels. `app/js/pixels.js` checks this once and then reads pixels through a video frame (exact). If both ways are changed, the app explains how to turn the protection off for the site.

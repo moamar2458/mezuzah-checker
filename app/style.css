@@ -199,11 +199,37 @@ body.drop-on #camera { outline: 4px dashed var(--primary); outline-offset: -8px;
 .spot-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .spot-x { font-size: 18px; font-weight: bold; padding: 10px 14px; min-height: 44px; }
 .spot-why { font-weight: bold; color: #c00; }
-.spot-canvas { width: 100%; aspect-ratio: 1; height: auto; border-radius: 8px; background: #ddd; touch-action: pinch-zoom; display: block; }
+.spot-canvas { width: 100%; aspect-ratio: 1; height: auto; border-radius: 8px; background: #ddd; touch-action: none; display: block; }
 .spot-row { display: flex; gap: 8px; align-items: center; justify-content: center; }
 .spot-row > button { flex: 1; min-height: 46px; font-size: 17px; }
 .spot-row.small-row > button { flex: 0 0 56px; font-size: 24px; }
 .spot-marks { font-size: 19px !important; }
 body.no-scroll { overflow: hidden; }
 #reportCanvas { cursor: pointer; }
+/* kinds of places under the report picture: tap one to see only it */
+.cat-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 5px; margin: 6px 0; }
+.cat-bar button { padding: 4px 2px; min-height: 0; font-size: 12px; line-height: 1.2; border-radius: 8px; background: var(--card); border: 1px solid var(--line); color: inherit; }
+.cat-bar button b { display: block; font-size: 16px; color: var(--red); }
+.cat-bar button.on { border: 2px solid var(--primary); background: var(--primary); color: var(--primary-ink); }
+.cat-bar button.on b { color: var(--primary-ink); }
+.cat-bar.filtering button:not(.on) { opacity: .55; }
+.canvas-wrap.can-drag #reportCanvas { cursor: grab; }
+.canvas-wrap.dragging, .canvas-wrap.dragging #reportCanvas { cursor: grabbing; user-select: none; }
+.spot-canvas.can-drag { cursor: grab; }
+.spot-canvas.dragging { cursor: grabbing; }
 .app-ver { text-align: center; font-size: 12px; opacity: .6; margin: 16px 0 4px; }
+
+#whyBox textarea { width: 100%; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: inherit; box-sizing: border-box; }
+#whyMic.rec { background: var(--red); color: #fff; }
+#scanAddr { flex: 1; min-width: 0; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+/* the local AI (Qwen) */
+.ai-state { display: inline-block; padding: 2px 8px; border-radius: 10px; font-weight: bold; }
+.ai-state.ok { background: var(--ok); color: #fff; }
+.ai-state.off { background: var(--line); color: var(--ink); }
+.ai-rules { display: grid; gap: 6px; margin: 8px 0; }
+.ai-rules > div { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; display: flex; gap: 8px; align-items: flex-start; }
+.ai-rules > div > span { flex: 1; min-width: 0; }
+.ai-rules button { width: auto; flex: none; padding: 2px 8px; }
+.issues .rule-note { display: block; color: var(--warn); font-size: 14px; margin-top: 2px; }
+.toast { position: fixed; left: 12px; right: 12px; bottom: max(14px, env(safe-area-inset-bottom)); z-index: 40; background: var(--primary); color: var(--primary-ink); padding: 12px 14px; border-radius: 12px; box-shadow: 0 4px 18px rgba(0,0,0,.3); max-width: 640px; margin: 0 auto; }
+.toast[hidden] { display: none; }

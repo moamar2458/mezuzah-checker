@@ -11,10 +11,11 @@ export function sortIssues(issues, letterH = 40) {
  * a thin circle around the letter, a small circle on the exact place, an arrow pointing to it, and the number.
  * The selected mark also shows its short reason.
  */
-export function paintIssues(ctx, w, issues, sel = -1) {
+export function paintIssues(ctx, w, issues, sel = -1, show = null) {
   const lw = Math.max(3, w / 450);
   const fs = Math.max(16, w / 70);
   (issues || []).forEach((is, k) => {
+    if (show && !show(is)) return;
     const on = k === sel;
     const col = is.answer ? (is.answer.verdict === 'kosher' ? '#0a8f3c' : is.answer.verdict === 'mehudar' ? '#c77700' : '#e00000') : '#e00000';
     const color = on ? '#ffcc00' : col;

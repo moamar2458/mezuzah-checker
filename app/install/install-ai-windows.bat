@@ -1,0 +1,34 @@
+@echo off
+chcp 65001 >nul
+title Mezuzah Checker - local AI
+rem Mezuzah Checker: installs the local AI (Ollama + Qwen) on Windows and lets the app connect to it.
+rem Double-click once. Running it again is safe: it only does what is missing. Everything stays on this computer.
+set MODEL=qwen3.5:4b
+set ORIGINS=https://moamar2458.github.io
+echo.
+echo == Installing the local AI for the mezuzah checker / מתקין בינה מלאכותית מקומית
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$ErrorActionPreference='Stop';" ^
+  "$exe = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe';" ^
+  "if (-not (Test-Path $exe) -and -not (Get-Command ollama -ErrorAction SilentlyContinue)) {" ^
+  "  Write-Host '== 1/3 Downloading Ollama (needs the internet)...';" ^
+  "  $setup = Join-Path $env:TEMP 'OllamaSetup.exe';" ^
+  "  Invoke-WebRequest 'https://ollama.com/download/OllamaSetup.exe' -OutFile $setup -UseBasicParsing;" ^
+  "  Write-Host '== Installing Ollama...'; Start-Process $setup -ArgumentList '/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES' -Wait" ^
+  "} else { Write-Host '== 1/3 Ollama is already installed' };" ^
+  "Write-Host '== 2/3 Letting the checker site connect (OLLAMA_ORIGINS)';" ^
+  "[Environment]::SetEnvironmentVariable('OLLAMA_ORIGINS', $env:ORIGINS, 'User'); $env:OLLAMA_ORIGINS = $env:ORIGINS;" ^
+  "Get-Process 'ollama app','ollama' -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2;" ^
+  "$app = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama app.exe';" ^
+  "if (Test-Path $app) { Start-Process $app } else { Start-Process 'ollama' -ArgumentList 'serve' -WindowStyle Hidden };" ^
+  "$ok=$false; for ($i=0; $i -lt 60; $i++) { try { Invoke-WebRequest 'http://127.0.0.1:11434/api/tags' -UseBasicParsing -TimeoutSec 2 | Out-Null; $ok=$true; break } catch { Start-Sleep 1 } };" ^
+  "if (-not $ok) { throw 'Ollama did not start' };" ^
+  "Write-Host ('== 3/3 Downloading Qwen ' + $env:MODEL + ' (about 3.4 GB - this takes a while)');" ^
+  "$o = if (Test-Path $exe) { $exe } else { 'ollama' }; & $o pull $env:MODEL; if ($LASTEXITCODE) { throw 'Qwen download failed' };" ^
+  "Write-Host ''; Write-Host '== All done! Go back to the checker: it shows connected.  /  הכול מוכן! חזור לבודק – יופיע מחובר'"
+if errorlevel 1 (
+  echo.
+  echo !! Something went wrong - see the message above. / משהו השתבש - ראה את ההודעה למעלה.
+)
+echo.
+pause

@@ -24,6 +24,8 @@ import { normalizeMask } from './crop.js';
 import { queueScanUpdate } from './sync.js';
 import { openImageFile, FileProblem } from './fileread.js';
 import { homography } from './klaf.js';
+import { readPixels, pixelMode, pixelHelp } from './pixels.js';
+import { aiStatus, learnFromWords as aiLearn, workQueue, getRules, deleteRule, pendingCount, rulesFor, styleRules, viewPng } from './ai-local.js';
 translatePage(HE_APP);
 
 const $ = (id) => document.getElementById(id);
@@ -80,6 +82,9 @@ async function init() {
   show('home', false);
   runSync();
   setInterval(() => { if (document.visibilityState === 'visible') runSync(); }, 60000);
+  // explanations that waited for Qwen are learned as soon as it is connected
+  const aiWork = () => workQueue(ruleMade).then(showAiLine).catch(() => {});
+  setTimeout(aiWork, 4000); setInterval(aiWork, 5 * 60000);
   window.addEventListener('online', runSync);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') runSync(); });
 }
@@ -291,6 +296,7 @@ async function refreshHome() {
   $('dueBanner').textContent = due.length ? `🔔 ${T(`${due.length} mezuzah check${due.length > 1 ? 's are' : ' is'} due${over ? ` (${over} overdue)` : ' soon'}`, `${due.length} בדיקות מזוזה ${over ? `(${over} באיחור)` : 'בקרוב'}`)}: ${due.slice(0, 3).map((d) => d.customer.name).join(', ')}${due.length > 3 ? '…' : ''}` : '';
   $('dueBanner').onclick = () => show('customers');
   $('pcLink').hidden = location.hostname === 'moamar2458.github.io';
+  showAiLine();
   $('homeStatus').innerHTML = `${T(`Library: <b>${nSamples}</b> sure letters · <b>${nReview}</b> to review · <b>${nScans}</b> mezuzot checked`, `ספרייה: <b>${nSamples}</b> אותיות בטוחות · <b>${nReview}</b> לבדיקה · <b>${nScans}</b> מזוזות נבדקו`)}<br>${model}<br><span id="syncLine"></span>`;
   showSyncStatus();
 }
@@ -448,7 +454,7 @@ async function checkPage(doc, i, crop, f = null) {
   $('busyMsg').textContent = doc.pages > 1 ? T(`Opening page ${i + 1} of ${doc.pages}…`, `פותח עמוד ${i + 1} מתוך ${doc.pages}…`) : T('Opening the file…', 'פותח את הקובץ…');
   let img;
   try { img = await doc.page(i); } catch (err) { fileProblem(f || { name: pageJob ? pageJob.name : '' }, err); return; }
-  process(crop ? cropToKlaf(img) : img);
+  process(crop ? await cropToKlaf(img) : img);
 }
 function fileProblem(f, err) {
   const why = err instanceof FileProblem ? err.message
@@ -495,12 +501,12 @@ function updatePageBar() {
  * A scan (or a saved scan) shows the whole scanner glass: cut away the white around the klaf,
  * so the letters keep their full detail. Photos without a white border stay as they are.
  */
-function cropToKlaf(img) {
+async function cropToKlaf(img) {
   const W = img.width, H = img.height, k = Math.min(1, 700 / Math.max(W, H));
   const w = Math.max(1, Math.round(W * k)), h = Math.max(1, Math.round(H * k));
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(img, 0, 0, w, h);
-  const d = cx.getImageData(0, 0, w, h).data;
+  const d = await readPixels(cx, 0, 0, w, h);
   const g = new Uint8Array(w * h), hist = new Uint32Array(256);
   for (let i = 0; i < w * h; i++) { const v = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) | 0; g[i] = v; hist[v]++; }
   let acc = 0, white = 0;
@@ -539,18 +545,28 @@ document.addEventListener('drop', (e) => {
 for (const id of ['scanBtn', 'scanBtn2']) $(id).onclick = () => openScanner();
 $('scanClose').onclick = () => { $('scanBox').hidden = true; };
 $('scanFind').onclick = () => findScanners(true);
+$('scanAddrGo').onclick = async () => {
+  const address = $('scanAddr').value.trim(); if (!address) return;
+  $('scanMsg').textContent = T('Looking for the scanner at this address…', 'מחפש את הסורק בכתובת הזאת…');
+  try {
+    const r = await (await pcRequest('/api/scanners', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address }), timeout: 30000 })).json();
+    if (!r.ok) { $('scanMsg').textContent = T('No scanner answered at this address. Check the address, and that the scanner is on and on the same Wi-Fi as the PC.', 'אף סורק לא ענה בכתובת הזאת. בדוק את הכתובת, ושהסורק דלוק ובאותה רשת Wi-Fi כמו המחשב.'); return; }
+    await db.set('scanDevice', r.device.id); $('scanAddrBox').open = false;
+    await findScanners(true);
+  } catch (e) { $('scanMsg').textContent = e.message; }
+};
 async function openScanner() {
   $('scanBox').hidden = false;
   $('scanDpi').value = String((await db.get('scanDpi')) || 600);
   if (!$('scanDev').options.length) await findScanners();
 }
-async function findScanners() {
+async function findScanners(fresh = false) {
   const sel = $('scanDev'); sel.innerHTML = ''; $('scanGo').disabled = true;
   $('scanMsg').textContent = T('Looking for scanners…', 'מחפש סורקים…');
   try {
-    const r = await (await pcRequest('/api/scanners', { timeout: 60000 })).json();
-    if (!r.ok) throw new Error(r.error === 'no-sane' ? T('The scanner program (SANE) is not installed on the PC.', 'תוכנת הסורק (SANE) אינה מותקנת במחשב.') : r.error);
-    if (!r.list.length) { $('scanMsg').textContent = T('No scanner was found. Check that it is on and connected (USB, or the same network), then press "Look for scanners again".', 'לא נמצא סורק. בדוק שהוא דלוק ומחובר (USB או אותה רשת), ולחץ "חפש סורקים שוב".'); return; }
+    const r = await (await pcRequest(`/api/scanners${fresh ? '?fresh=1' : ''}`, { timeout: 60000 })).json();
+    if (!r.ok) throw new Error(r.error);
+    if (!r.list.length) { $('scanAddrBox').open = true; $('scanMsg').textContent = T('No scanner was found. Check that it is on and on the same Wi-Fi as the PC (or connected by USB), then press "Look for scanners again" – or type its address below.', 'לא נמצא סורק. בדוק שהוא דלוק ובאותה רשת Wi-Fi כמו המחשב (או מחובר ב־USB), ולחץ "חפש סורקים שוב" – או הקלד את הכתובת שלו למטה.'); return; }
     const last = await db.get('scanDevice');
     for (const d of r.list) { const o = document.createElement('option'); o.value = d.id; o.textContent = d.name; sel.appendChild(o); }
     if (last && r.list.some((d) => d.id === last)) sel.value = last;
@@ -567,7 +583,7 @@ $('scanGo').onclick = async () => {
     const img = await createImageBitmap(await res.blob());
     $('scanBox').hidden = true; $('scanMsg').textContent = '';
     stopCamera();
-    process(cropToKlaf(img));
+    process(await cropToKlaf(img));
   } catch (e) { $('scanMsg').textContent = T('Scanning failed: ', 'הסריקה נכשלה: ') + e.message; }
   finally { $('scanGo').disabled = false; }
 };
@@ -586,7 +602,7 @@ function fontProtos() {
       for (const ch of LETTERS) {
         ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, S, S);
         ctx.fillStyle = '#000'; ctx.font = `64px ${fam}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(ch, S / 2, S / 2);
-        const d = ctx.getImageData(0, 0, S, S).data;
+        const d = await readPixels(ctx, 0, 0, S, S);
         let x0 = S, y0 = S, x1 = -1, y1 = -1;
         for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (d[(y * S + x) * 4] < 128) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
         if (x1 < 0) continue;
@@ -620,7 +636,9 @@ async function process(img) {
   const c = $('work'); c.width = w; c.height = h;
   const ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(img, 0, 0, w, h);
-  const data = ctx.getImageData(0, 0, w, h).data;
+  // read the photo exactly (some browsers change canvas pixels for privacy – see pixels.js)
+  if ((await pixelMode()) === 'bad' && !confirm(`${pixelHelp(T)}\n\n${T('Check anyway?', 'לבדוק בכל זאת?')}`)) { show('home', false); return; }
+  const data = await readPixels(ctx, 0, 0, w, h);
   let res;
   try {
     res = await runJob({ rgba: data.buffer, w, h, maxSide: ANALYSIS_MAX, refText: state.refText, modelJson: state.modelJson, sens: state.sens, lang: getLang(), spots: await spotMemory(), styleProtos: await styleProtos() }, [data.buffer]);
@@ -634,6 +652,7 @@ async function process(img) {
   // not good enough to check (too blurry, too dark, no klaf, far too many unclear places): say so, save nothing
   if (res.retake) { showRetake(res); return; }
   sortIssues(res.issues || [], (res.quality && res.quality.letterHeightPx) || 40);
+  await addRuleNotes(res.issues || []);
   drawReport(res);
   // keep the clean (straightened) photo; the circles are drawn again when it is shown
   const clean = document.createElement('canvas'); clean.width = res.w; clean.height = res.h;
@@ -811,8 +830,43 @@ function drawReport(res, sel = -1) {
   const ctx = cv.getContext('2d');
   ctx.putImageData(new ImageData(res.rgba, res.w, res.h), 0, 0);
   if ($('showBoxes').checked) paintBoxes(ctx, res.w, res.boxes);
-  paintIssues(ctx, res.w, res.issues, sel);
+  paintIssues(ctx, res.w, res.issues, sel, catFilter ? inCat : null);
   return cv;
+}
+
+// ---------- kinds of places: tap a box under the picture to see only that kind ----------
+const CATS = [
+  ['missing', ['missing'], 'missing', 'חסרות'],
+  ['extra', ['extra'], 'extra', 'עודפות'],
+  ['touch', ['touch', 'bridge', 'leg', 'closed'], 'touching', 'נוגעות'],
+  ['broken', ['broken', 'pieces', 'hole', 'thin'], 'broken / cracks', 'שבורות / סדקים'],
+  ['shape', ['wrong', 'shape', 'style', 'retouch'], 'shape', 'צורה'],
+  ['space', ['space'], 'spaces', 'רווחים'],
+  ['taught', ['taught', 'rule'], 'like your answers', 'דומה לתשובות שלך'],
+];
+const catOf = (is) => (CATS.find((c) => c[1].includes(is.kind)) || ['other'])[0];
+let catFilter = null;
+const inCat = (is) => !catFilter || catOf(is) === catFilter;
+/** The places shown now (all, or only the chosen kind), as indexes into current.issues. */
+const shownIdx = () => current.issues.map((is, k) => (inCat(is) ? k : -1)).filter((k) => k >= 0);
+function fillCatBar() {
+  const bar = $('catBar'); bar.innerHTML = '';
+  const issues = (current && current.issues) || [];
+  const count = {}; for (const is of issues) { const c = catOf(is); count[c] = (count[c] || 0) + 1; }
+  if (catFilter && !count[catFilter]) catFilter = null;
+  const cats = [...CATS, ['other', [], 'other', 'אחר']].filter((c) => count[c[0]]);
+  bar.hidden = !cats.length; bar.classList.toggle('filtering', !!catFilter);
+  for (const [id, , en, he] of cats) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = catFilter === id ? 'on' : '';
+    b.innerHTML = `<b>${count[id]}</b><span></span>`; b.querySelector('span').textContent = T(en, he);
+    b.setAttribute('aria-pressed', catFilter === id ? 'true' : 'false');
+    b.onclick = () => { catFilter = catFilter === id ? null : id; applyCat(); };
+    bar.appendChild(b);
+  }
+}
+function applyCat() {
+  fillCatBar(); drawReport(current);
+  for (const [k, li] of [...$('issueList').children].entries()) if (current.issues[k]) li.hidden = !inCat(current.issues[k]);
 }
 
 function showReport(res, learned) {
@@ -845,7 +899,9 @@ function showReport(res, learned) {
     cell(`${s.matched}/${s.expected}`, T('letters matched', 'אותיות הותאמו')), cell(res.issues.length, T('places to check', 'מקומות לבדיקה'), true),
     cell(s.missing, T('missing?', 'חסרות?'), true), cell(s.extra, T('extra?', 'עודפות?'), true), cell(s.touching, T('touching?', 'נוגעות?'), true), cell(s.broken, T('broken?', 'שבורות?'), true),
   ].join('') + `<div><b>${learned.sure}</b>${T(`learned (+${learned.unsure} to review)`, `נלמדו · ${learned.unsure} לבדיקה`)}</div>`;
-  showStyleBox(); showLevelBox(); fillIssueList();
+  catFilter = null;
+  showAiReport();
+  showStyleBox(); showLevelBox(); fillIssueList(); fillCatBar();
   setZoom(1);
   updatePageBar();
 }
@@ -892,7 +948,65 @@ function showStyleBox() {
   if (!st.chosen) sel.innerHTML = `<option value="">${T('— choose —', '— בחר —')}</option>`;
   for (const x of STYLES) { const o = document.createElement('option'); o.value = x.id; o.textContent = T(x.en, x.he); sel.appendChild(o); }
   sel.value = st.chosen || '';
-  sel.onchange = () => setStyle(sel.value);
+  sel.onchange = async () => {
+    const id = sel.value; if (!id) return;
+    const changed = st.guess && id !== st.guess;
+    await setStyle(id);
+    if (changed) askStyleWhy(scan, st.guess, id);
+  };
+  if (st.why) { const d = document.createElement('div'); d.className = 'small'; d.textContent = `💬 ${T('Your reason', 'הנימוק שלך')}: "${st.why}"`; box.appendChild(d); }
+  getRules().then((rules) => {
+    const rr = styleRules(rules, st.chosen || st.guess).slice(-3);
+    if (!rr.length || box.hidden) return;
+    const d = document.createElement('div'); d.className = 'small';
+    d.textContent = `📏 ${T('Your rules for this ktav', 'הכללים שלך לכתב הזה')}: ${rr.map((r) => r.rule).join(' · ')}`;
+    box.appendChild(d);
+  });
+  // what the sofer said before about this style
+  styleNotes().then((notes) => {
+    const mine = notes.filter((n) => n.style === (st.chosen || st.guess) && n.why && n.scanUid !== scan.uid).slice(-2);
+    if (!mine.length || box.hidden) return;
+    const d = document.createElement('div'); d.className = 'small';
+    d.textContent = `📚 ${T('You explained before what makes it', 'הסברת בעבר מה הופך כתב ל')}${styleName(mine[0].style)}: ${mine.map((n) => `"${n.why}"`).join(' · ')}`;
+    box.appendChild(d);
+  });
+}
+
+// ---------- the sofer's own explanation (typing or voice), in a small box ----------
+/** Opens the box; resolves with the text, or null when skipped. */
+function askWhy({ title, text, past = '', value = '' }) {
+  return new Promise((resolve) => {
+    $('whyTitle').textContent = title; $('whyText').textContent = text;
+    $('whyPast').hidden = !past; $('whyPast').textContent = past;
+    const inp = $('whyInput'); inp.value = value; inp.placeholder = T('In your own words…', 'במילים שלך…');
+    $('whyMic').hidden = !Speech;
+    $('whyBox').hidden = false; setTimeout(() => inp.focus(), 50);
+    const end = (v) => { if (rec) rec.stop(); $('whyBox').hidden = true; resolve(v); };
+    $('whySave').onclick = () => end(inp.value.trim() || null);
+    $('whySkip').onclick = $('whyClose').onclick = () => end(null);
+    $('whyMic').onclick = () => listen(inp, $('whyMic'), () => {});
+  });
+}
+const styleNotes = async () => (await db.get('styleNotes')) || [];
+/** The sofer changed the app's ktav guess: ask what makes it his choice, keep it, and learn from it. */
+async function askStyleWhy(scan, from, to) {
+  const why = await askWhy({
+    title: T(`Why ${styleName(to)} and not ${styleName(from)}?`, `למה ${styleName(to)} ולא ${styleName(from)}?`),
+    text: T(`The app thought this is ${styleName(from)}. What in the letters shows that it is ${styleName(to)}? (for example: the shape of the shin, the tzadi, the alef…) Your words are saved and used to learn.`,
+      `האפליקציה חשבה שזה ${styleName(from)}. מה באותיות מראה שזה ${styleName(to)}? (למשל: צורת השי"ן, הצד"י, האל"ף…) המילים שלך נשמרות ומשמשות ללמידה.`),
+    value: (scan.style && scan.style.why) || '',
+  });
+  if (!why) return;
+  scan.style.why = why.slice(0, 600);
+  const notes = (await styleNotes()).filter((n) => n.scanUid !== scan.uid);
+  notes.push({ scanUid: scan.uid, from, style: to, why: scan.style.why, date: Date.now() });
+  await db.set('styleNotes', notes.slice(-300));
+  await db.put('scans', scan);
+  await queueScanUpdate(scan.uid, { style: to, styleWhy: scan.style.why, styleFrom: from });
+  runSync();
+  showStyleBox();
+  const heName = (id) => (STYLES.find((x) => x.id === id) || {}).he || id;
+  learnFromWords({ kind: 'style', from, to, fromName: heName(from), toName: heName(to), why: scan.style.why, scanUid: scan.uid, key: `style:${scan.uid}` });
 }
 async function setStyle(id) {
   const scan = state.lastScan; if (!scan || !id) return;
@@ -933,6 +1047,11 @@ function fillIssueList() {
       const kindTxt = prevKind === 'good' ? T('kosher', 'כשר') : prevKind === 'mehudar' ? T('mehudar problem', 'בעיית הידור') : T('not kosher', 'פסול');
       sn.textContent = `💬 ${T('You answered a similar place before', 'ענית על מקום דומה בעבר')}: ${kindTxt}${prev ? ` – "${prev}"` : ''}`;
     }
+    for (const r of is.rules || []) {
+      const rn = document.createElement('span'); rn.className = 'rule-note';
+      rn.textContent = `📏 ${T('Your rule', 'כלל שלך')}: ${r.rule}${r.lookAt ? ` – ${r.lookAt}` : ''}`;
+      li.querySelector('.body').appendChild(rn);
+    }
     li.querySelector('.body').onclick = () => focusIssue(k);
     li.querySelector('.num').onclick = () => focusIssue(k);
     const ans = li.querySelector('.answer');
@@ -952,6 +1071,7 @@ function fillIssueList() {
       ans.appendChild(mic);
     }
     const ok = document.createElement('span'); ok.className = 'ok-msg'; ans.appendChild(ok);
+    li.hidden = !inCat(is);
     list.appendChild(li);
   });
 }
@@ -981,6 +1101,8 @@ async function saveAnswer(is, k, verdict, li, why) {
       marks: [{ u: sv.u, v: sv.v, r: sv.r, kind: verdict === 'kosher' ? 'good' : verdict === 'pasul' ? 'problem' : 'mehudar', note: is.answer.why, verdict }] };
     await saveSpot(rec); await queueMarks(rec); spotsChanged();
   }
+  // the words → the local AI, which makes a rule of them for later checks
+  if (is.answer.why && scan) learnFromWords({ kind: 'spot', letter: label || null, verdict, why: is.answer.why, issueKind: is.kind, note: is.why || is.note || '', image: sv ? viewPng(sv.zoom) : null, scanUid: scan.uid, place: k });
   // kosher = the letter is a good example of itself: it goes into the letter library (training the letter AI)
   if (verdict === 'kosher' && scan && is.li !== undefined && current.boxes && current.boxes[is.li]) {
     const b = current.boxes[is.li].b;
@@ -996,7 +1118,27 @@ function setZoom(z) {
   zoom = Math.max(1, Math.min(8, z));
   $('reportCanvas').style.width = `${zoom * 100}%`;
   $('zoomLbl').textContent = `${Math.round(zoom * 100)}%`;
+  $('canvasWrap').classList.toggle('can-drag', zoom > 1);
 }
+// drag the zoomed picture with the mouse (a finger scrolls it by itself)
+let panDrag = null, panMoved = false;
+$('canvasWrap').addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch' || e.button !== 0) return;
+  const w = $('canvasWrap');
+  panDrag = { x: e.clientX, y: e.clientY, sl: w.scrollLeft, st: w.scrollTop, id: e.pointerId }; panMoved = false;
+});
+window.addEventListener('pointermove', (e) => {
+  if (!panDrag || e.pointerId !== panDrag.id) return;
+  const dx = e.clientX - panDrag.x, dy = e.clientY - panDrag.y;
+  if (!panMoved && Math.hypot(dx, dy) < 5) return;
+  const w = $('canvasWrap');
+  if (!panMoved) { panMoved = true; w.classList.add('dragging'); try { w.setPointerCapture(e.pointerId); } catch { /* ignore */ } }
+  w.scrollLeft = panDrag.sl - dx; w.scrollTop = panDrag.st - dy;
+  e.preventDefault();
+});
+const endPan = () => { if (!panDrag) return; panDrag = null; $('canvasWrap').classList.remove('dragging'); setTimeout(() => { panMoved = false; }, 0); };
+window.addEventListener('pointerup', endPan); window.addEventListener('pointercancel', endPan);
+$('canvasWrap').addEventListener('dragstart', (e) => e.preventDefault());
 $('zoomIn').onclick = () => setZoom(zoom * 1.5);
 $('zoomOut').onclick = () => setZoom(zoom / 1.5);
 $('showBoxes').onchange = () => current && drawReport(current);
@@ -1041,19 +1183,22 @@ const spot = { k: -1, marks: true, size: 1 };
 const SPOT_LETTERS = 8.5; // about 3 cm of a usual mezuzah klaf is this many letter heights
 function openSpot(k) {
   if (!current || !current.issues[k]) return;
-  spot.k = k;
+  spot.k = k; spot.dx = spot.dy = 0;
   $('spotBox').hidden = false; document.body.classList.add('no-scroll');
   drawSpot();
 }
 function closeSpot() { $('spotBox').hidden = true; document.body.classList.remove('no-scroll'); }
 function drawSpot() {
   const res = current, is = res.issues[spot.k];
-  const n = res.issues.length;
-  $('spotTitle').textContent = `${T('Place', 'מקום')} ${spot.k + 1} ${T('of', 'מתוך')} ${n}`;
+  const n = res.issues.length, ids = shownIdx(), at = ids.indexOf(spot.k);
+  const cat = catFilter && [...CATS, ['other', [], 'other', 'אחר']].find((c) => c[0] === catFilter);
+  $('spotTitle').textContent = cat && at >= 0
+    ? `${T('Place', 'מקום')} ${spot.k + 1} · ${at + 1} ${T('of', 'מתוך')} ${ids.length} ${T(cat[2], cat[3])}`
+    : `${T('Place', 'מקום')} ${spot.k + 1} ${T('of', 'מתוך')} ${n}`;
   $('spotWhy').textContent = is.why || is.note || '';
   $('spotMarks').textContent = spot.marks ? T('🙈 Hide the mark', '🙈 הסתר את הסימון') : T('👁 Show the mark', '👁 הצג את הסימון');
   $('spotMarks').setAttribute('aria-pressed', spot.marks ? 'false' : 'true');
-  $('spotPrev').disabled = spot.k <= 0; $('spotNext').disabled = spot.k >= n - 1;
+  $('spotPrev').disabled = at <= 0; $('spotNext').disabled = at < 0 || at >= ids.length - 1;
   const cv = $('spotCanvas');
   const css = cv.clientWidth || 360;
   const S = Math.min(2048, Math.round(css * (window.devicePixelRatio || 1)));
@@ -1061,7 +1206,7 @@ function drawSpot() {
   const ctx = cv.getContext('2d');
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#ddd'; ctx.fillRect(0, 0, S, S);
-  const px = is.px ?? is.x, py = is.py ?? is.y;
+  const px = (is.px ?? is.x) + (spot.dx || 0), py = (is.py ?? is.y) + (spot.dy || 0);
   const lh = res.letterH || (res.quality && res.quality.letterHeightPx) || 40;
   const side = Math.max(4 * lh, SPOT_LETTERS * lh * spot.size); // report pixels shown across the box
   const k = S / side; // canvas pixels per report pixel
@@ -1086,11 +1231,30 @@ function drawSpot() {
   }
   $('spotScale').textContent = T(`≈ ${Math.round(3 * spot.size * 10) / 10} cm of the klaf`, `≈ ${Math.round(3 * spot.size * 10) / 10} ס״מ מהקלף`);
   if (spot.marks) paintSpotMarks(ctx, res.issues, spot.k, toC, k, S);
+  spot.k2 = k / S * cv.clientWidth; // screen pixels per report pixel (for dragging)
+  cv.classList.add('can-drag');
 }
+// drag the big zoom with the mouse or a finger, to look around the place
+let spotDrag = null;
+$('spotCanvas').addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 && e.pointerType === 'mouse') return;
+  spotDrag = { x: e.clientX, y: e.clientY, dx: spot.dx || 0, dy: spot.dy || 0, id: e.pointerId };
+  try { $('spotCanvas').setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  $('spotCanvas').classList.add('dragging'); e.preventDefault();
+});
+$('spotCanvas').addEventListener('pointermove', (e) => {
+  if (!spotDrag || e.pointerId !== spotDrag.id || !spot.k2) return;
+  spot.dx = spotDrag.dx - (e.clientX - spotDrag.x) / spot.k2;
+  spot.dy = spotDrag.dy - (e.clientY - spotDrag.y) / spot.k2;
+  if (!spotDrag.raf) spotDrag.raf = requestAnimationFrame(() => { if (spotDrag) spotDrag.raf = 0; drawSpot(); });
+});
+const endSpotDrag = () => { spotDrag = null; $('spotCanvas').classList.remove('dragging'); };
+$('spotCanvas').addEventListener('pointerup', endSpotDrag); $('spotCanvas').addEventListener('pointercancel', endSpotDrag);
 /** Thin marks for the big zoom: the letter, the exact place with an arrow, and the number. */
 function paintSpotMarks(ctx, issues, sel, toC, k, S) {
   const u = S / 360; // about one screen pixel
   issues.forEach((is, i) => {
+    if (!inCat(is)) return;
     const [cx, cy] = toC(is.x, is.y), r = is.r * k;
     if (cx < -r || cy < -r || cx > S + r || cy > S + r) return;
     const on = i === sel;
@@ -1126,12 +1290,14 @@ function issueAt(e) {
   const tol = 22 * f; // a finger's width
   let best = -1, bd = Infinity;
   current.issues.forEach((is, k) => {
+    if (!inCat(is)) return;
     const d = Math.min(Math.hypot(x - is.x, y - is.y) - is.r, Math.hypot(x - (is.px ?? is.x), y - (is.py ?? is.y)), Math.hypot(x - (is.x + is.r * 0.9), y - (is.y - is.r * 0.9)));
     if (d < tol && d < bd) { bd = d; best = k; }
   });
   return best;
 }
 $('reportCanvas').addEventListener('click', (e) => {
+  if (panMoved) return; // that was a drag, not a tap
   if (!current || !current.issues || !current.issues.length) return;
   const k = issueAt(e);
   if (k < 0) return;
@@ -1143,8 +1309,17 @@ $('spotClose').onclick = closeSpot;
 $('spotClose2').onclick = closeSpot;
 $('spotBox').addEventListener('click', (e) => { if (e.target === $('spotBox')) closeSpot(); });
 $('spotMarks').onclick = () => { spot.marks = !spot.marks; drawSpot(); };
-$('spotPrev').onclick = () => { if (spot.k > 0) { spot.k--; drawSpot(); } };
-$('spotNext').onclick = () => { if (spot.k < current.issues.length - 1) { spot.k++; drawSpot(); } };
+/** The next / previous place of the kind shown now. */
+function stepSpot(dir) {
+  const ids = shownIdx(), at = ids.indexOf(spot.k), j = at + dir;
+  if (at < 0 || j < 0 || j >= ids.length) return;
+  spot.k = ids[j]; spot.dx = spot.dy = 0;
+  drawReport(current, spot.k);
+  for (const [i, li] of [...$('issueList').children].entries()) li.classList.toggle('sel', i === spot.k);
+  drawSpot();
+}
+$('spotPrev').onclick = () => stepSpot(-1);
+$('spotNext').onclick = () => stepSpot(1);
 $('spotIn').onclick = () => { spot.size = Math.max(0.34, spot.size / 1.5); drawSpot(); };
 $('spotOut').onclick = () => { spot.size = Math.min(3, spot.size * 1.5); drawSpot(); };
 document.addEventListener('keydown', (e) => {
@@ -1320,6 +1495,75 @@ for (const L of LETTERS) {
 }
 
 // ---------- library & model ----------
+// ---------- the local AI (Qwen in Ollama): rules from the sofer's words ----------
+/** Write the sofer's own rules next to the places they speak about (a warning to look at; the sofer decides). */
+async function addRuleNotes(issues) {
+  const rules = await getRules();
+  if (!rules.length) return;
+  for (const is of issues) {
+    const rr = rulesFor(rules, is);
+    if (rr.length) is.rules = rr.map((r) => ({ id: r.id, rule: r.rule, lookAt: r.lookAt, verdict: r.verdict }));
+  }
+}
+function ruleMade(rule) {
+  showAiLine(); if (!$('library').hidden) showAiSection();
+  // a rule made now also speaks about the places of the check on the screen
+  if (current && current.issues && !$('report').hidden) { addRuleNotes(current.issues).then(() => { fillIssueList(); applyCat(); showAiReport(); }); }
+  toast(`📏 ${T('New rule learned', 'נלמד כלל חדש')}: ${rule.rule}`);
+}
+function learnFromWords(item) { aiLearn(item, ruleMade).then(showAiLine).catch(() => {}); showAiLine(); }
+function toast(text) {
+  let t = $('toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; t.className = 'toast'; document.body.appendChild(t); }
+  t.textContent = text; t.hidden = false; clearTimeout(t.timer); t.timer = setTimeout(() => { t.hidden = true; }, 6000);
+}
+const aiStateHtml = (st) => st.state === 'ok' ? `<span class="ai-state ok">✓ ${T('connected', 'מחובר')}</span>`
+  : `<span class="ai-state off">${st.state === 'nomodel' ? T('Qwen is not downloaded', 'Qwen לא הורד') : T('not connected', 'לא מחובר')}</span>`;
+async function showAiLine() {
+  const [st, n, wait] = await Promise.all([aiStatus(), getRules().then((r) => r.length), pendingCount()]);
+  $('aiLine').innerHTML = `🤖 ${T('Local AI (Qwen)', 'בינה מקומית (Qwen)')}: ${aiStateHtml(st)} · ${T(`${n} rules learned`, `${n} כללים נלמדו`)}${wait ? ` · ${T(`${wait} explanations waiting`, `${wait} הסברים ממתינים`)}` : ''}`;
+}
+async function showAiReport() {
+  const el = $('aiReportLine'); if (!el) return;
+  const st = await aiStatus();
+  const n = ((current && current.issues) || []).filter((is) => is.rules && is.rules.length).length;
+  el.innerHTML = `🤖 ${T('Local AI', 'בינה מקומית')}: ${aiStateHtml(st)}${n ? ` · ${T(`${n} places match your rules (📏)`, `${n} מקומות מתאימים לכללים שלך (📏)`)}` : ''}${st.state === 'ok' ? '' : ` · ${T('your explanations are kept and learned when it is connected', 'ההסברים שלך נשמרים וייּלמדו כשהיא תתחבר')}`}`;
+}
+async function showAiSection() {
+  const st = await aiStatus(true);
+  const wait = await pendingCount();
+  const why = st.state === 'ok' ? T(`Qwen (${st.model}) is running on ${st.route === 'pc' ? 'the PC (through the PC program)' : 'this computer'}. When you explain an answer, Qwen turns your words into a short rule, and later checks write the rule next to similar places.`, `Qwen (${st.model}) פועל ${st.route === 'pc' ? 'במחשב (דרך תוכנת המחשב)' : 'במחשב הזה'}. כשאתה מסביר תשובה, Qwen הופך את המילים שלך לכלל קצר, ובבדיקות הבאות הכלל נכתב ליד מקומות דומים.`)
+    : st.state === 'nomodel' ? T(`Ollama is running but the model ${st.model} is not downloaded. Press "Install the AI".`, `Ollama פועל אבל המודל ${st.model} לא הורד. לחץ "התקן בינה מלאכותית".`)
+      : st.why === 'origin' ? T('Ollama is running but does not allow this site yet. Press "Install the AI" and open the file once (it sets OLLAMA_ORIGINS).', 'Ollama פועל אבל עוד לא מרשה לאתר הזה להתחבר. לחץ "התקן בינה מלאכותית" ופתח את הקובץ פעם אחת (הוא מגדיר את OLLAMA_ORIGINS).')
+        : T('Not connected: the app works as before. Your explanations are kept and turned into rules when Qwen is connected.', 'לא מחובר: האפליקציה עובדת כרגיל. ההסברים שלך נשמרים ויהפכו לכללים כש־Qwen יתחבר.');
+  $('aiInfo').innerHTML = `${aiStateHtml(st)} ${escapeHtml(why)}${wait ? `<br>${T(`${wait} explanations are waiting for Qwen.`, `${wait} הסברים ממתינים ל־Qwen.`)}` : ''}`;
+  $('aiInstall').hidden = st.state === 'ok';
+  const rules = await getRules();
+  const box = $('aiRules'); box.innerHTML = '';
+  if (!rules.length) box.innerHTML = `<div class="small">${T('No rules yet. Explain an answer on a marked place (typing or 🎤) and Qwen will make a rule of it.', 'עוד אין כללים. הסבר תשובה על מקום מסומן (בהקלדה או ב־🎤) ו־Qwen יהפוך אותה לכלל.')}</div>`;
+  for (const r of rules.slice().reverse()) {
+    const d = document.createElement('div');
+    d.innerHTML = '<span><b></b><br><span class="small"></span></span><button type="button">🗑</button>';
+    d.querySelector('b').textContent = `${r.letters.length ? r.letters.join(' ') + ' · ' : ''}${r.rule}`;
+    d.querySelector('.small').textContent = `${T('From your words', 'מהמילים שלך')}: "${(r.from && r.from.why) || ''}" · ${dateStr(r.date)}`;
+    d.querySelector('button').title = T('Delete this rule', 'מחק את הכלל');
+    d.querySelector('button').onclick = async () => { if (confirm(T('Delete this rule?', 'למחוק את הכלל?'))) { await deleteRule(r.id); showAiSection(); showAiLine(); } };
+    box.appendChild(d);
+  }
+}
+$('aiCheck').onclick = async () => { await showAiSection(); showAiLine(); workQueue(ruleMade).then(() => { showAiSection(); showAiLine(); }); };
+$('aiInstall').onclick = () => {
+  const win = /windows/i.test(navigator.userAgent);
+  const file = win ? 'install-ai-windows.bat' : 'install-ai-ubuntu.sh';
+  const a = document.createElement('a'); a.href = `install/${file}`; a.download = file; document.body.appendChild(a); a.click(); a.remove();
+  const help = $('aiInstallHelp'); help.hidden = false;
+  help.innerHTML = win
+    ? T(`<b>1.</b> Open the file <b>${file}</b> from your downloads (double-click). If Windows asks, press "More info" → "Run anyway".<br><b>2.</b> Wait until it says "All done" (Qwen is about 3.4 GB).<br><b>3.</b> Come back here and press "Check connection again" – it shows <b>connected</b>.`,
+      `<b>1.</b> פתח את הקובץ <b>${file}</b> מההורדות (לחיצה כפולה). אם Windows שואל, לחץ "מידע נוסף" ← "הפעל בכל זאת".<br><b>2.</b> חכה עד שכתוב "הכול מוכן" (Qwen שוקל בערך 3.4GB).<br><b>3.</b> חזור לכאן ולחץ "בדוק חיבור שוב" – יופיע <b>מחובר</b>.`)
+    : T(`<b>1.</b> Open the Terminal (Ctrl+Alt+T), paste this and press Enter:<br><code dir="ltr">bash ~/Downloads/${file}</code><br>(it asks for your computer password once)<br><b>2.</b> Wait until it says "All done" (Qwen is about 3.4 GB).<br><b>3.</b> Come back here and press "Check connection again" – it shows <b>connected</b>.`,
+      `<b>1.</b> פתח את הטרמינל (Ctrl+Alt+T), הדבק את זה ולחץ Enter:<br><code dir="ltr">bash ~/Downloads/${file}</code><br>(הוא שואל פעם אחת את הסיסמה של המחשב)<br><b>2.</b> חכה עד שכתוב "הכול מוכן" (Qwen שוקל בערך 3.4GB).<br><b>3.</b> חזור לכאן ולחץ "בדוק חיבור שוב" – יופיע <b>מחובר</b>.`);
+};
+
 async function openLibrary() {
   const counts = await db.labelCounts();
   $('libCounts').innerHTML = LETTERS.map((L) => `<div class="${(counts[L] || 0) < 20 ? 'low' : ''}"><b>${L}</b>${counts[L] || 0}</div>`).join('');
@@ -1337,7 +1581,7 @@ async function openLibrary() {
     } catch { /* ignore */ }
   }
   $('modelInfo').textContent = info;
-  showSpotList();
+  showSpotList(); showAiSection();
   $('sens').value = state.sens; $('sensLbl').textContent = state.sens;
   const ss = await getSettings();
   $('pairCode').value = ss.code; $('pcUrl').value = ss.url;

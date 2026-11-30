@@ -32,6 +32,7 @@
       <button data-go="reference">📜 Reference text</button>
     </div>
     <div id="homeStatus" class="small"></div>
+    <div id="aiLine" class="small"></div>
     <p class="disclaimer">This app never decides whether a mezuzah is kosher. It only points to places for the sofer to check.</p>
     <p id="appVer" class="app-ver"></p>
   </section>
@@ -142,7 +143,9 @@
       <label class="small"><input type="checkbox" id="showBoxes"> show found letters</label>
     </div>
     <div id="canvasWrap" class="canvas-wrap" dir="ltr"><canvas id="reportCanvas"></canvas></div>
-    <p class="small" data-he="גע במקום מסומן בתמונה כדי לראות אותו מוגדל וחד.">Tap a marked place on the picture to see it big and sharp.</p>
+    <div id="catBar" class="cat-bar" hidden></div>
+    <p class="small" data-he="גע במקום מסומן בתמונה כדי לראות אותו מוגדל וחד. כשהתמונה מוגדלת אפשר לגרור אותה עם העכבר או האצבע. גע בתיבה של סוג כדי לראות רק אותו, ושוב כדי לראות הכול.">Tap a marked place on the picture to see it big and sharp. When the picture is zoomed in you can drag it with the mouse or a finger. Tap a kind box to see only that kind, and again to see all.</p>
+    <p class="small" id="aiReportLine"></p>
     <p class="small" id="answerHint" data-he="בכל מקום מסומן אפשר לענות <b>כשר</b> / <b>פסול</b> / <b>בעיית הידור</b> ולהסביר במילים שלך (בהקלדה או ב־🎤 דיבור). ההסבר נשמר עם התמונה של המקום, ובפעם הבאה שיימצא מקום דומה ההסבר שלך יוצג לידו.">On each marked place you can answer <b>kosher</b> / <b>not kosher</b> / <b>mehudar problem</b> and explain in your own words (typing or 🎤 voice). The explanation is saved with the picture of the place, and next time a similar place is found your explanation is shown next to it.</p>
     <ol id="issueList" class="issues"></ol>
     <p class="disclaimer">These are only places to check. The sofer decides.</p>
@@ -250,6 +253,11 @@
       <button id="removeModel">Remove model</button>
       <a class="button" href="train.html">🏋 Train here</a>
     </div>
+    <h2 data-he="בינה מלאכותית מקומית (לומדת מהמילים שלך)">Local AI (learns from your words)</h2>
+    <div id="aiInfo" class="small"></div>
+    <div class="row wrap"><button id="aiInstall" class="primary" data-he="⬇ התקן בינה מלאכותית">⬇ Install the AI</button><button id="aiCheck" data-he="בדוק חיבור שוב">Check connection again</button></div>
+    <div id="aiInstallHelp" class="note" hidden></div>
+    <div id="aiRules" class="ai-rules"></div>
     <h2>Marked places</h2>
     <div id="spotInfo" class="small"></div>
     <div id="spotList" class="spot-list"></div>
@@ -297,11 +305,26 @@
 <div id="scanBox" class="zoom-box" hidden>
   <div class="zoom-card scan-card">
     <div class="zoom-top"><b data-he="סריקה מהסורק">Scan with the scanner</b><button id="scanClose" class="icon-btn" type="button" aria-label="Close">✕</button></div>
-    <p class="small" data-he="הנח את הקלף ישר על זכוכית הסורק, וכסה אותו בעדינות במכסה. האפליקציה חותכת לבד את השטח הלבן מסביב.">Lay the klaf flat on the scanner glass and close the lid gently. The app cuts away the white area around it by itself.</p>
+    <p class="small" data-he="הנח את הקלף ישר על זכוכית הסורק, וכסה אותו בעדינות במכסה. האפליקציה חותכת לבד את השטח הלבן מסביב. סורק Wi-Fi (כמו HP) עובד דרך תוכנת המחשב – בכל דפדפן.">Lay the klaf flat on the scanner glass and close the lid gently. The app cuts away the white area around it by itself. A Wi-Fi scanner (like HP) works through the PC program – in any browser.</p>
     <label class="field"><span data-he="סורק">Scanner</span> <select id="scanDev"></select></label>
     <label class="field"><span data-he="רזולוציה">Resolution</span> <select id="scanDpi"><option value="300">300 dpi</option><option value="600" selected>600 dpi</option><option value="1200">1200 dpi</option></select></label>
     <div class="row"><button id="scanGo" class="primary" data-he="🖨 סרוק">🖨 Scan</button><button id="scanFind" data-he="חפש סורקים שוב">Look for scanners again</button></div>
+    <details id="scanAddrBox"><summary data-he="הסורק לא נמצא? הקלד את הכתובת שלו">Scanner not found? Type its address</summary>
+      <p class="small" data-he="את הכתובת (למשל 10.0.0.8) רואים במסך של המדפסת: הגדרות ← רשת ← Wi-Fi, או בדף שהמדפסת מדפיסה.">The address (for example 10.0.0.8) is shown on the printer's screen: Settings → Network → Wi-Fi, or on the page the printer prints.</p>
+      <div class="row"><input id="scanAddr" dir="ltr" inputmode="url" placeholder="10.0.0.8" autocomplete="off"><button id="scanAddrGo" type="button" data-he="הוסף">Add</button></div>
+    </details>
     <div id="scanMsg" class="small"></div>
+  </div>
+</div>
+<!-- WHY: the sofer explains a choice in his own words (typing or voice) -->
+<div id="whyBox" class="zoom-box" hidden role="dialog" aria-modal="true" aria-labelledby="whyTitle">
+  <div class="zoom-card">
+    <div class="zoom-top"><b id="whyTitle"></b><button id="whyClose" class="icon-btn" type="button" aria-label="Close">✕</button></div>
+    <p id="whyText" class="small"></p>
+    <textarea id="whyInput" rows="4" maxlength="600" dir="rtl"></textarea>
+    <div class="row"><button id="whyMic" type="button" class="mic" hidden data-he="🎤 דבר">🎤 Speak</button></div>
+    <p id="whyPast" class="small" hidden></p>
+    <div class="row"><button id="whySave" class="primary" type="button" data-he="שמור">Save</button><button id="whySkip" type="button" data-he="דלג">Skip</button></div>
   </div>
 </div>
 <div id="pageBar" class="page-bar" hidden><span></span> <button class="primary" type="button"></button></div>
