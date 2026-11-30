@@ -233,3 +233,14 @@ body.no-scroll { overflow: hidden; }
 .issues .rule-note { display: block; color: var(--warn); font-size: 14px; margin-top: 2px; }
 .toast { position: fixed; left: 12px; right: 12px; bottom: max(14px, env(safe-area-inset-bottom)); z-index: 40; background: var(--primary); color: var(--primary-ink); padding: 12px 14px; border-radius: 12px; box-shadow: 0 4px 18px rgba(0,0,0,.3); max-width: 640px; margin: 0 auto; }
 .toast[hidden] { display: none; }
+/* places that are already kosher (by your rule / your earlier answer): green */
+.issues li.ok-like .num { background: var(--ok); border-color: var(--ok); color: #fff; }
+.issues .rule-note.ok { color: var(--ok); }
+.spot-why.ok { color: var(--ok); }
+.spot-ok { color: var(--ok); font-weight: bold; }
+.spot-top-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.spot-top-btns .spot-x { font-size: 16px; }
+.ok-switch { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 15px; cursor: pointer; }
+.ok-switch input { width: 22px; height: 22px; accent-color: var(--ok); }
+.badge.ok { background: var(--ok); color: #fff; }
+.issues li.flash { outline: 3px solid #ffcc00; outline-offset: 2px; transition: outline-color .3s; }

@@ -142,6 +142,7 @@
       <button id="zoomOut">−</button><span id="zoomLbl">100%</span><button id="zoomIn">+</button>
       <label class="small"><input type="checkbox" id="showBoxes"> show found letters</label>
     </div>
+    <label id="showOkRow" class="ok-switch" hidden><input type="checkbox" id="showOk" role="switch" checked> <span data-he="הצג מקומות שכבר כשרים (ירוקים)">Show places that are already kosher (green)</span> <b id="showOkN" class="badge ok"></b></label>
     <div id="canvasWrap" class="canvas-wrap" dir="ltr"><canvas id="reportCanvas"></canvas></div>
     <div id="catBar" class="cat-bar" hidden></div>
     <p class="small" data-he="גע במקום מסומן בתמונה כדי לראות אותו מוגדל וחד. כשהתמונה מוגדלת אפשר לגרור אותה עם העכבר או האצבע. גע בתיבה של סוג כדי לראות רק אותו, ושוב כדי לראות הכול.">Tap a marked place on the picture to see it big and sharp. When the picture is zoomed in you can drag it with the mouse or a finger. Tap a kind box to see only that kind, and again to see all.</p>
@@ -157,9 +158,13 @@
     <div class="spot-card">
       <div class="spot-top">
         <b id="spotTitle"></b>
-        <button id="spotClose" class="spot-x" type="button" aria-label="Close" data-he="✕ סגור">✕ Close</button>
+        <span class="spot-top-btns">
+          <button id="spotToLine" class="spot-x" type="button" data-he="↩ חזרה לשורה">↩ Back to the line</button>
+          <button id="spotClose" class="spot-x" type="button" aria-label="Close" data-he="✕ סגור">✕ Close</button>
+        </span>
       </div>
       <div id="spotWhy" class="spot-why"></div>
+      <div id="spotOk" class="spot-ok" hidden></div>
       <canvas id="spotCanvas" class="spot-canvas" width="720" height="720"></canvas>
       <div class="spot-row">
         <button id="spotMarks" class="primary spot-marks" type="button"></button>

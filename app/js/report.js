@@ -6,6 +6,12 @@ export function sortIssues(issues, letterH = 40) {
   return issues.sort((a, b) => Math.round(a.y / band) - Math.round(b.y / band) || b.x - a.x);
 }
 
+/** Red = to check; green = you answered kosher, or it is like a place you said is kosher; orange = mehudar problem. */
+export function markColor(is) {
+  if (is.answer) return is.answer.verdict === 'kosher' ? '#0a8f3c' : is.answer.verdict === 'mehudar' ? '#c77700' : '#e00000';
+  return is.okLike ? '#0a8f3c' : '#e00000';
+}
+
 /**
  * Draw the marks over an image already painted on ctx (image size w×h):
  * a thin circle around the letter, a small circle on the exact place, an arrow pointing to it, and the number.
@@ -17,8 +23,7 @@ export function paintIssues(ctx, w, issues, sel = -1, show = null) {
   (issues || []).forEach((is, k) => {
     if (show && !show(is)) return;
     const on = k === sel;
-    const col = is.answer ? (is.answer.verdict === 'kosher' ? '#0a8f3c' : is.answer.verdict === 'mehudar' ? '#c77700' : '#e00000') : '#e00000';
-    const color = on ? '#ffcc00' : col;
+    const color = on ? '#ffcc00' : markColor(is);
     const px = is.px ?? is.x, py = is.py ?? is.y;
     const exact = Math.hypot(px - is.x, py - is.y) > 1 || is.kind === 'hole' || is.kind === 'thin';
     // the letter (thin, faint) and the exact place (small, strong)

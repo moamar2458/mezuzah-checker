@@ -6,7 +6,7 @@ import { addScanLetters, resolveReview, exportLibrary, saveSpot, getSpots, allSp
 import { prepareMemory } from './spots.js';
 import { deserializeModel } from './nn.js';
 import { modelTrusted, MIN_REAL } from './pipeline.js';
-import { sortIssues, paintIssues, paintBoxes } from './report.js';
+import { sortIssues, paintIssues, paintBoxes, markColor } from './report.js';
 import { getSettings, saveSettings, queueScan, queueSamples, queueRecords, syncNow, newUid } from './sync.js';
 import * as C from './customers.js';
 import { compareScans } from './compare.js';
@@ -71,6 +71,7 @@ async function init() {
   state.refConfirmed = !!(await db.get('refConfirmed'));
   state.modelJson = (await db.get('model')) || null;
   state.sens = (await db.get('sens')) ?? 0.15;
+  showOk = (await db.get('showOk')) ?? true;
   if (ON_PC) {
     // the PC screen and this app share the pairing code, so a check made on the PC goes straight into the PC program
     const s = await getSettings();
@@ -846,13 +847,13 @@ const CATS = [
 ];
 const catOf = (is) => (CATS.find((c) => c[1].includes(is.kind)) || ['other'])[0];
 let catFilter = null;
-const inCat = (is) => !catFilter || catOf(is) === catFilter;
+const inCat = (is) => !okHidden(is) && (!catFilter || catOf(is) === catFilter);
 /** The places shown now (all, or only the chosen kind), as indexes into current.issues. */
 const shownIdx = () => current.issues.map((is, k) => (inCat(is) ? k : -1)).filter((k) => k >= 0);
 function fillCatBar() {
   const bar = $('catBar'); bar.innerHTML = '';
   const issues = (current && current.issues) || [];
-  const count = {}; for (const is of issues) { const c = catOf(is); count[c] = (count[c] || 0) + 1; }
+  const count = {}; for (const is of issues) { if (okHidden(is)) continue; const c = catOf(is); count[c] = (count[c] || 0) + 1; }
   if (catFilter && !count[catFilter]) catFilter = null;
   const cats = [...CATS, ['other', [], 'other', 'אחר']].filter((c) => count[c[0]]);
   bar.hidden = !cats.length; bar.classList.toggle('filtering', !!catFilter);
@@ -900,6 +901,11 @@ function showReport(res, learned) {
     cell(s.missing, T('missing?', 'חסרות?'), true), cell(s.extra, T('extra?', 'עודפות?'), true), cell(s.touching, T('touching?', 'נוגעות?'), true), cell(s.broken, T('broken?', 'שבורות?'), true),
   ].join('') + `<div><b>${learned.sure}</b>${T(`learned (+${learned.unsure} to review)`, `נלמדו · ${learned.unsure} לבדיקה`)}</div>`;
   catFilter = null;
+  $('showOk').checked = showOk;
+  for (const is of res.issues || []) markOkLike(is);
+  const nOk = (res.issues || []).filter((is) => is.okLike).length;
+  $('showOkRow').hidden = !nOk;
+  $('showOkN').textContent = nOk;
   showAiReport();
   showStyleBox(); showLevelBox(); fillIssueList(); fillCatBar();
   setZoom(1);
@@ -981,7 +987,7 @@ function askWhy({ title, text, past = '', value = '' }) {
     const inp = $('whyInput'); inp.value = value; inp.placeholder = T('In your own words…', 'במילים שלך…');
     $('whyMic').hidden = !Speech;
     $('whyBox').hidden = false; setTimeout(() => inp.focus(), 50);
-    const end = (v) => { if (rec) rec.stop(); $('whyBox').hidden = true; resolve(v); };
+    const end = (v) => { if (rec && recStop) recStop(); $('whyBox').hidden = true; resolve(v); };
     $('whySave').onclick = () => end(inp.value.trim() || null);
     $('whySkip').onclick = $('whyClose').onclick = () => end(null);
     $('whyMic').onclick = () => listen(inp, $('whyMic'), () => {});
@@ -1047,9 +1053,10 @@ function fillIssueList() {
       const kindTxt = prevKind === 'good' ? T('kosher', 'כשר') : prevKind === 'mehudar' ? T('mehudar problem', 'בעיית הידור') : T('not kosher', 'פסול');
       sn.textContent = `💬 ${T('You answered a similar place before', 'ענית על מקום דומה בעבר')}: ${kindTxt}${prev ? ` – "${prev}"` : ''}`;
     }
+    if (is.okLike) li.classList.add('ok-like');
     for (const r of is.rules || []) {
-      const rn = document.createElement('span'); rn.className = 'rule-note';
-      rn.textContent = `📏 ${T('Your rule', 'כלל שלך')}: ${r.rule}${r.lookAt ? ` – ${r.lookAt}` : ''}`;
+      const rn = document.createElement('span'); rn.className = `rule-note${r.verdict === 'kosher' ? ' ok' : ''}`;
+      rn.textContent = `${r.verdict === 'kosher' ? '✓' : '📏'} ${T('Your rule', 'כלל שלך')}${r.verdict === 'kosher' ? T(' (kosher)', ' (כשר)') : ''}: ${r.rule}${r.lookAt ? ` – ${r.lookAt}` : ''}`;
       li.querySelector('.body').appendChild(rn);
     }
     li.querySelector('.body').onclick = () => focusIssue(k);
@@ -1077,15 +1084,30 @@ function fillIssueList() {
 }
 /** Hebrew dictation into the explanation box (where the browser has speech recognition). */
 let rec = null;
+const SILENCE_MS = 4000; // the microphone stops only after this much silence (or when 🎤 is pressed again)
+let recStop = null;
 function listen(inp, btn, done) {
-  if (rec) { rec.stop(); return; }
-  rec = new Speech(); rec.lang = 'he-IL'; rec.interimResults = true; rec.continuous = false;
-  const before = inp.value ? inp.value + ' ' : '';
+  if (rec) { recStop(); return; }
+  let stopped = false, timer = 0, lastHeard = Date.now(), before = inp.value ? inp.value + ' ' : '';
+  const finish = () => { btn.classList.remove('rec'); rec = null; recStop = null; clearTimeout(timer); done(); };
+  const heard = () => { lastHeard = Date.now(); clearTimeout(timer); timer = setTimeout(() => recStop(), SILENCE_MS); };
+  recStop = () => { stopped = true; clearTimeout(timer); try { rec.stop(); } catch { finish(); } };
+  const start = () => {
+    const r = new Speech(); r.lang = 'he-IL'; r.interimResults = true; r.continuous = true;
+    r.onresult = (e) => { inp.value = before + [...e.results].map((x) => x[0].transcript).join(' '); heard(); };
+    r.onspeechstart = heard; r.onsoundstart = heard;
+    r.onerror = (e) => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { stopped = true; alert(T('The microphone is not allowed. You can also use the microphone of the keyboard.', 'אין הרשאה למיקרופון. אפשר גם להשתמש במיקרופון של המקלדת.')); }
+    };
+    // the browser sometimes stops by itself in the middle: go on listening until 4 seconds of silence
+    r.onend = () => {
+      if (!stopped && Date.now() - lastHeard < SILENCE_MS) { before = inp.value ? inp.value + ' ' : ''; try { start(); return; } catch { /* could not go on */ } }
+      finish();
+    };
+    rec = r; r.start();
+  };
   btn.classList.add('rec');
-  rec.onresult = (e) => { inp.value = before + [...e.results].map((r) => r[0].transcript).join(' '); };
-  rec.onerror = (e) => { if (e.error === 'not-allowed') alert(T('The microphone is not allowed. You can also use the microphone of the keyboard.', 'אין הרשאה למיקרופון. אפשר גם להשתמש במיקרופון של המקלדת.')); };
-  rec.onend = () => { btn.classList.remove('rec'); rec = null; done(); };
-  try { rec.start(); } catch { btn.classList.remove('rec'); rec = null; }
+  try { start(); heard(); } catch { finish(); }
 }
 /** The sofer's answer on one place: kept with the check, in the spot memory (with the picture of the place), and as a training letter. */
 async function saveAnswer(is, k, verdict, li, why) {
@@ -1142,6 +1164,10 @@ $('canvasWrap').addEventListener('dragstart', (e) => e.preventDefault());
 $('zoomIn').onclick = () => setZoom(zoom * 1.5);
 $('zoomOut').onclick = () => setZoom(zoom / 1.5);
 $('showBoxes').onchange = () => current && drawReport(current);
+$('showOk').onchange = async () => {
+  showOk = $('showOk').checked; await db.set('showOk', showOk);
+  if (current && current.issues) { if (catFilter) fillCatBar(); applyCat(); }
+};
 $('reportCanvas').addEventListener('dblclick', (e) => {
   const r = e.target.getBoundingClientRect(); const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
   setZoom(zoom >= 4 ? 1 : zoom * 2); centerOn(fx, fy);
@@ -1196,6 +1222,10 @@ function drawSpot() {
     ? `${T('Place', 'מקום')} ${spot.k + 1} · ${at + 1} ${T('of', 'מתוך')} ${ids.length} ${T(cat[2], cat[3])}`
     : `${T('Place', 'מקום')} ${spot.k + 1} ${T('of', 'מתוך')} ${n}`;
   $('spotWhy').textContent = is.why || is.note || '';
+  $('spotWhy').classList.toggle('ok', !!is.okLike && (!is.answer || is.answer.verdict === 'kosher'));
+  const okNote = is.okLike ? [...(is.rules || []).filter((r) => r.verdict === 'kosher').map((r) => r.rule), ...((is.prevKind ?? is.taughtKind) === 'good' && (is.prevNote ?? is.taughtNote) ? [is.prevNote ?? is.taughtNote] : [])] : [];
+  $('spotOk').hidden = !okNote.length;
+  $('spotOk').textContent = okNote.length ? `✓ ${T('You said a place like this is kosher', 'אמרת שמקום כזה כשר')}: ${okNote.join(' · ')}` : '';
   $('spotMarks').textContent = spot.marks ? T('🙈 Hide the mark', '🙈 הסתר את הסימון') : T('👁 Show the mark', '👁 הצג את הסימון');
   $('spotMarks').setAttribute('aria-pressed', spot.marks ? 'false' : 'true');
   $('spotPrev').disabled = at <= 0; $('spotNext').disabled = at < 0 || at >= ids.length - 1;
@@ -1258,7 +1288,7 @@ function paintSpotMarks(ctx, issues, sel, toC, k, S) {
     const [cx, cy] = toC(is.x, is.y), r = is.r * k;
     if (cx < -r || cy < -r || cx > S + r || cy > S + r) return;
     const on = i === sel;
-    const col = is.answer ? (is.answer.verdict === 'kosher' ? '#0a8f3c' : is.answer.verdict === 'mehudar' ? '#c77700' : '#e00000') : '#e00000';
+    const col = markColor(is);
     ctx.strokeStyle = col; ctx.fillStyle = col; ctx.globalAlpha = on ? 1 : 0.5;
     const [qx, qy] = toC(is.px ?? is.x, is.py ?? is.y);
     const exact = Math.hypot(qx - cx, qy - cy) > 1 || is.kind === 'hole' || is.kind === 'thin';
@@ -1306,6 +1336,17 @@ $('reportCanvas').addEventListener('click', (e) => {
   openSpot(k);
 });
 $('spotClose').onclick = closeSpot;
+/** Close the big zoom and go back to this place's line in the list of places. */
+$('spotToLine').onclick = () => {
+  const k = spot.k;
+  closeSpot();
+  const li = $('issueList').children[k];
+  if (!li) return;
+  if (li.hidden) { catFilter = null; applyCat(); }
+  for (const [i, x] of [...$('issueList').children].entries()) x.classList.toggle('sel', i === k);
+  li.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  li.classList.add('flash'); setTimeout(() => li.classList.remove('flash'), 1600);
+};
 $('spotClose2').onclick = closeSpot;
 $('spotBox').addEventListener('click', (e) => { if (e.target === $('spotBox')) closeSpot(); });
 $('spotMarks').onclick = () => { spot.marks = !spot.marks; drawSpot(); };
@@ -1499,12 +1540,25 @@ for (const L of LETTERS) {
 /** Write the sofer's own rules next to the places they speak about (a warning to look at; the sofer decides). */
 async function addRuleNotes(issues) {
   const rules = await getRules();
-  if (!rules.length) return;
   for (const is of issues) {
     const rr = rulesFor(rules, is);
     if (rr.length) is.rules = rr.map((r) => ({ id: r.id, rule: r.rule, lookAt: r.lookAt, verdict: r.verdict }));
+    markOkLike(is);
   }
 }
+/**
+ * "Already kosher": the place matches only rules you made from a KOSHER answer, or looks like a place you answered kosher.
+ * It is drawn green (not red), with your note. A rule or answer of not kosher / mehudar keeps it red.
+ */
+function markOkLike(is) {
+  const rr = is.rules || [];
+  const prev = is.prevKind ?? (is.kind === 'taught' ? is.taughtKind : undefined);
+  const byRule = rr.length > 0 && rr.every((r) => r.verdict === 'kosher');
+  const byPrev = prev === 'good' && !rr.some((r) => r.verdict !== 'kosher');
+  is.okLike = byRule || byPrev;
+}
+let showOk = true; // the switch: show the green "already kosher" places, or hide them
+const okHidden = (is) => !showOk && is.okLike && (!is.answer || is.answer.verdict === 'kosher');
 function ruleMade(rule) {
   showAiLine(); if (!$('library').hidden) showAiSection();
   // a rule made now also speaks about the places of the check on the screen
