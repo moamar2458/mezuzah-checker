@@ -41,6 +41,40 @@ async function ollama(path, body, ms) {
   throw new Error('not connected');
 }
 
+// ---------- one question at a time ----------
+// Ollama answers one question at a time (and slowly on a PC without a graphics card), so all questions wait in one line.
+// Questions the sofer is waiting for (help, a question about a place) go before work in the background.
+const NUM_CTX = 4096; // always the same (Ollama's usual size), so the model is not loaded again and fits a PC with little memory
+const line = [];
+let busy = false;
+export const aiBusy = () => busy || line.length > 0;
+function pump() {
+  if (busy || !line.length) return;
+  const i = line.findIndex((j) => j.now); const job = line.splice(i >= 0 ? i : 0, 1)[0];
+  busy = true;
+  job.run().then(job.resolve, job.reject).finally(() => { busy = false; pump(); });
+}
+/**
+ * Ask Qwen. text: the question (Hebrew); images: base64 pictures; schema: JSON answer shape (or null for text);
+ * now: true when the sofer is waiting for the answer. Returns the parsed JSON, or the text.
+ */
+export function ask({ text, images = [], schema = null, max = 200, now = false, timeout = 900000, system = '' }) {
+  return new Promise((resolve, reject) => {
+    line.push({ now, resolve, reject, run: async () => {
+      const s = await aiSettings();
+      const msgs = [];
+      if (system) msgs.push({ role: 'system', content: system });
+      msgs.push({ role: 'user', content: text, ...(images.filter(Boolean).length ? { images: images.filter(Boolean) } : {}) });
+      const body = { model: s.model, stream: false, think: false, keep_alive: '10m', options: { temperature: 0.2, num_predict: max, num_ctx: NUM_CTX }, messages: msgs, ...(schema ? { format: schema } : {}) };
+      const r = await ollama('/api/chat', body, timeout);
+      const txt = ((r && r.message && r.message.content) || '').trim();
+      if (!schema) return txt;
+      try { return JSON.parse(txt); } catch { return JSON.parse((txt.match(/\{[\s\S]*\}/) || ['{}'])[0]); }
+    } });
+    pump();
+  });
+}
+
 let status = null; // { at, state: 'ok'|'nomodel'|'off', route, models, why }
 let route = null;
 async function tryDirect(url) {
@@ -107,6 +141,11 @@ function prompt(raw) {
     'הפוך את ההסבר לכלל אחד שלם, קצר וברור בעברית פשוטה (משפט מלא אחד, 6 עד 25 מילים), שאפשר להשתמש בו כדי להזהיר בבדיקות הבאות. ' +
     'אל תמציא הלכות ואל תוסיף דברים שהסופר לא אמר. אם ההסבר לא ברור, כתוב את הכלל הכי קרוב למילים שלו. ' +
     'בקיצורים כתוב ״ ו־׳ (למשל ה״א) ולעולם לא את התו ".\n';
+  if (item.kind === 'conflict') {
+    return head + `היו לסופר שני כללים שסותרים זה את זה:\nכלל א: «${heQuotes(item.ruleA)}»\nכלל ב: «${heQuotes(item.ruleB)}»\n` +
+      `הסופר הסביר מה נכון: «${item.why}»\nכתוב כלל אחד חדש שמחליף את שניהם, לפי ההסבר של הסופר. verdict = התשובה הנכונה לפי הסופר (pasul / kosher / mehudar). ` +
+      `letters = האותיות שהכלל חל עליהן. kinds = מתוך: ${KINDS.map((k) => `${k} = ${KIND_HE[k]}`).join('; ')}. lookAt = על מה להסתכל, במשפט קצר.`;
+  }
   if (item.kind === 'style') {
     return head + `האפליקציה חשבה שהכתב הוא «${item.fromName}», והסופר תיקן ל«${item.toName}».\nהנימוק של הסופר: «${item.why}»\n` +
       'כתוב כלל שמסביר איך מזהים את הכתב שהסופר בחר (באיזו אות ומה בצורה שלה), בלי לכתוב את שם של אף כתב (השם נוסף לבד). verdict = "style". letters = האותיות שהסופר הזכיר (אות עברית אחת בכל פריט). kinds = ["style"]. lookAt = על מה להסתכל, במשפט קצר.';
@@ -120,15 +159,9 @@ function prompt(raw) {
 
 /** Ask Qwen to turn one explanation into a rule. Slow is fine. */
 async function makeRule(item) {
-  const s = await aiSettings();
-  const body = (img) => ({
-    model: s.model, stream: false, think: false, format: SCHEMA, options: { temperature: 0.2 },
-    messages: [{ role: 'user', content: prompt(item), ...(img && item.image ? { images: [item.image] } : {}) }],
-  });
-  let r;
-  try { r = await ollama('/api/chat', body(true), 600000); } catch (e) { if (!item.image) throw e; r = await ollama('/api/chat', body(false), 600000); }
-  const txt = (r && r.message && r.message.content) || '';
-  let j; try { j = JSON.parse(txt); } catch { j = JSON.parse((txt.match(/\{[\s\S]*\}/) || ['{}'])[0]); }
+  let j;
+  try { j = await ask({ text: prompt(item), images: [item.image], schema: SCHEMA, max: 220 }); }
+  catch (e) { if (!item.image) throw e; j = await ask({ text: prompt(item), schema: SCHEMA, max: 220 }); }
   if (!j.rule || String(j.rule).trim().length < 8) throw new Error('no clear rule');
   const heb = (x) => [...String(x || '')].filter((c) => c >= 'א' && c <= 'ת')[0];
   let letters = [...new Set((j.letters || []).map(heb).filter(Boolean))];
@@ -138,6 +171,7 @@ async function makeRule(item) {
     rule: (item.kind === 'style' ? `${heQuotes(item.toName)}: ` : '') + String(j.rule).slice(0, 300), lookAt: String(j.lookAt || '').slice(0, 200),
     letters, kinds: (j.kinds || []).filter((k) => KINDS.includes(k)), verdict: j.verdict || item.verdict || 'style',
     from: { kind: item.kind, why: item.why, letter: item.letter || null, verdict: item.verdict || null, scanUid: item.scanUid || null, style: item.to || null },
+    img: item.image || null, // the picture the rule came from (shown when two rules disagree)
   };
 }
 
@@ -167,7 +201,8 @@ export function workQueue(onDone) {
         const rest = ((await db.get('aiQueue')) || []).filter((x) => x.key !== item.key);
         await db.set('aiQueue', rest);
         if (rule) {
-          const rules = (await getRules()).filter((r) => !(r.from && item.key && r.key === item.key));
+          const gone = new Set(item.replaces || []); // a rule written to settle two rules that disagreed replaces them
+          const rules = (await getRules()).filter((r) => !(r.from && item.key && r.key === item.key) && !gone.has(r.id));
           rules.push({ ...rule, key: item.key }); await setRules(rules); made++;
           if (onDone) try { onDone(rule); } catch { /* ignore */ }
         }
@@ -192,15 +227,15 @@ export function rulesFor(rules, is) {
 /** Rules about telling a ktav style. */
 export const styleRules = (rules, style) => (rules || []).filter((r) => r.verdict === 'style' && (!style || (r.from && r.from.style === style)));
 
-/** A letter view (Uint8Array grey, square) as a PNG (base64, no prefix) for Qwen. */
+/** A letter view (Uint8Array grey, square) as a small JPEG (base64, no prefix) for Qwen. */
 export function viewPng(view) {
   if (!view || typeof document === 'undefined') return null;
-  const n = Math.round(Math.sqrt(view.length)), S = 256;
+  const n = Math.round(Math.sqrt(view.length)), S = 224;
   const c = document.createElement('canvas'); c.width = n; c.height = n;
   const x = c.getContext('2d'); const id = x.createImageData(n, n);
   for (let i = 0; i < n * n; i++) { id.data[i * 4] = id.data[i * 4 + 1] = id.data[i * 4 + 2] = view[i]; id.data[i * 4 + 3] = 255; }
   x.putImageData(id, 0, 0);
   const big = document.createElement('canvas'); big.width = big.height = S;
   const bx = big.getContext('2d'); bx.imageSmoothingEnabled = true; bx.drawImage(c, 0, 0, S, S);
-  return big.toDataURL('image/png').split(',')[1];
+  return big.toDataURL('image/jpeg', 0.85).split(',')[1];
 }

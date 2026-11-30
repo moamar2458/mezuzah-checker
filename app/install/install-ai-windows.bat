@@ -18,6 +18,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "} else { Write-Host '== 1/3 Ollama is already installed' };" ^
   "Write-Host '== 2/3 Letting the checker site connect (OLLAMA_ORIGINS)';" ^
   "[Environment]::SetEnvironmentVariable('OLLAMA_ORIGINS', $env:ORIGINS, 'User'); $env:OLLAMA_ORIGINS = $env:ORIGINS;" ^
+  "foreach ($kv in @(@('OLLAMA_MAX_LOADED_MODELS','1'),@('OLLAMA_NUM_PARALLEL','1'),@('OLLAMA_FLASH_ATTENTION','1'),@('OLLAMA_KV_CACHE_TYPE','q8_0'))) { [Environment]::SetEnvironmentVariable($kv[0], $kv[1], 'User'); Set-Item -Path ('env:' + $kv[0]) -Value $kv[1] };" ^
   "Get-Process 'ollama app','ollama' -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2;" ^
   "$app = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama app.exe';" ^
   "if (Test-Path $app) { Start-Process $app } else { Start-Process 'ollama' -ArgumentList 'serve' -WindowStyle Hidden };" ^

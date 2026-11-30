@@ -14,6 +14,7 @@
 <header>
   <button id="backBtn" class="icon-btn" hidden aria-label="Back">‹</button>
   <h1 id="title">Mezuzah Checker</h1>
+  <button id="helpBtn" class="help-btn" type="button" aria-label="Help" title="Help" data-he="?">?</button>
 </header>
 
 <main>
@@ -31,6 +32,8 @@
       <button data-go="history">🕘 History</button>
       <button data-go="reference">📜 Reference text</button>
     </div>
+    <button class="big" id="askCustBtn" data-he="🤖 שאל על לקוח">🤖 Ask about a customer</button>
+    <div id="aiDailyBox" class="note" hidden></div>
     <div id="homeStatus" class="small"></div>
     <div id="aiLine" class="small"></div>
     <p class="disclaimer">This app never decides whether a mezuzah is kosher. It only points to places for the sofer to check.</p>
@@ -147,6 +150,8 @@
     <div id="catBar" class="cat-bar" hidden></div>
     <p class="small" data-he="גע במקום מסומן בתמונה כדי לראות אותו מוגדל וחד. כשהתמונה מוגדלת אפשר לגרור אותה עם העכבר או האצבע. גע בתיבה של סוג כדי לראות רק אותו, ושוב כדי לראות הכול.">Tap a marked place on the picture to see it big and sharp. When the picture is zoomed in you can drag it with the mouse or a finger. Tap a kind box to see only that kind, and again to see all.</p>
     <p class="small" id="aiReportLine"></p>
+    <label class="sort-row"><span data-he="סדר המקומות:">Order of the places:</span>
+      <select id="sortSel"><option value="order" data-he="לפי סדר המזוזה">In mezuzah order</option><option value="serious" data-he="חמור קודם">Serious first</option><option value="light" data-he="קל קודם">Light first</option></select></label>
     <p class="small" id="answerHint" data-he="בכל מקום מסומן אפשר לענות <b>כשר</b> / <b>פסול</b> / <b>בעיית הידור</b> ולהסביר במילים שלך (בהקלדה או ב־🎤 דיבור). ההסבר נשמר עם התמונה של המקום, ובפעם הבאה שיימצא מקום דומה ההסבר שלך יוצג לידו.">On each marked place you can answer <b>kosher</b> / <b>not kosher</b> / <b>mehudar problem</b> and explain in your own words (typing or 🎤 voice). The explanation is saved with the picture of the place, and next time a similar place is found your explanation is shown next to it.</p>
     <ol id="issueList" class="issues"></ol>
     <p class="disclaimer">These are only places to check. The sofer decides.</p>
@@ -178,6 +183,11 @@
         <button id="spotPrev" type="button" data-he="→ המקום הקודם">← Previous place</button>
         <button id="spotNext" type="button" data-he="המקום הבא ←">Next place →</button>
       </div>
+      <div class="spot-ask">
+        <b data-he="🤖 שאל את Qwen על המקום">🤖 Ask Qwen about this place</b>
+        <div class="row"><input id="spotQ" dir="rtl" maxlength="300"><button id="spotQMic" type="button" class="mic" hidden>🎤</button><button id="spotQGo" type="button" class="primary" data-he="שאל">Ask</button></div>
+        <div id="spotQA" class="ai-answer" hidden></div>
+      </div>
       <button id="spotClose2" class="big" type="button" data-he="סגור וחזור לדוח">Close and back to the report</button>
     </div>
   </div>
@@ -192,6 +202,14 @@
     <div class="row"><button id="certSave" class="primary">Save result</button><button id="certPrint">🖨 Print certificate</button></div>
     <div class="row"><button id="certShare">📤 Send to Melechet Sofer / share</button></div>
     <div id="certMsg" class="small"></div>
+    <div class="ai-summary">
+      <button id="sumGo" type="button" data-he="🤖 כתוב סיכום ללקוח">🤖 Write a summary for the customer</button>
+      <div id="sumBox" hidden>
+        <textarea id="sumText" rows="5" dir="rtl"></textarea>
+        <div class="row wrap"><button id="sumCopy" type="button" data-he="📋 העתק">📋 Copy</button><button id="sumWa" type="button" data-he="💬 וואטסאפ">💬 WhatsApp</button><button id="sumPrint" type="button" data-he="🖨 הדפס">🖨 Print</button><button id="sumToCert" type="button" data-he="הוסף להערות בתעודה">Add to the certificate notes</button></div>
+      </div>
+      <div id="sumMsg" class="small"></div>
+    </div>
     <div id="certNeedBiz" class="note warn" hidden data-he="הוסף את שם העסק ב<button class=&quot;link&quot; data-go=&quot;library&quot;>ספרייה ובינה ← פרטי העסק</button> כדי שיופיע על התעודה.">Add your business name in <button class="link" data-go="library">Library &amp; AI → Business details</button> so it appears on the certificate.</div>
     <h2>Preview</h2>
     <div id="certPreview" class="cert-preview"></div>
@@ -216,10 +234,13 @@
   <!-- REVIEW -->
   <section id="review" class="screen" hidden>
     <p class="small">Letters the app was not sure about. Tap a letter, then tell the app what it is. Nothing is learned from these until you confirm.</p>
+    <div id="reviewAi" class="small"></div>
     <div id="reviewGrid" class="review-grid"></div>
     <div id="reviewPanel" class="review-panel" hidden>
       <div class="review-head"><button id="reviewZoom" class="zoom-thumb" type="button" aria-label="Open big and mark places"><canvas id="reviewBig" width="144" height="144"></canvas><span class="zoom-ico">🔍</span><span id="reviewMarkN" class="badge" hidden></span></button>
         <div><div>App thinks: <b id="reviewGuess"></b></div>
+          <div id="reviewAiRow" class="small" hidden></div>
+          <button class="primary" id="reviewAiOk" hidden></button>
           <button class="primary" id="reviewYes">✓ Yes, it is <span id="reviewYesL"></span></button>
           <button id="reviewNot">✗ Not a letter / bad cut</button>
         </div>
@@ -262,6 +283,8 @@
     <div id="aiInfo" class="small"></div>
     <div class="row wrap"><button id="aiInstall" class="primary" data-he="⬇ התקן בינה מלאכותית">⬇ Install the AI</button><button id="aiCheck" data-he="בדוק חיבור שוב">Check connection again</button></div>
     <div id="aiInstallHelp" class="note" hidden></div>
+    <div class="row wrap"><button id="aiConflictsGo" type="button" data-he="🤖 בדוק סתירות בין הכללים">🤖 Check my rules for disagreements</button></div>
+    <div id="aiConflicts"></div>
     <div id="aiRules" class="ai-rules"></div>
     <h2>Marked places</h2>
     <div id="spotInfo" class="small"></div>
@@ -285,6 +308,8 @@
     <label>Crack check sensitivity: <b id="sensLbl"></b>
       <input type="range" id="sens" min="0.1" max="0.45" step="0.05"></label>
     <p class="small">Higher = more spots marked (more false alarms). Lower = only clear cracks.</p>
+    <label class="ok-switch"><input type="checkbox" id="aiDaily" role="switch"> <span data-he="🤖 סיכום יומי של מה ש־Qwen למד (רשימת הכללים החדשים בדף הבית, כדי לבדוק שהוא הבין)">🤖 Daily summary of what Qwen learned (the new rules, on the home page)</span></label>
+    <label class="ok-switch"><input type="checkbox" id="aiRemind" role="switch"> <span data-he="🤖 תזכורות וואטסאפ אוטומטיות: Qwen כותב תזכורת מנומסת ללקוחות שהגיע זמן לבדוק את המזוזות שלהם">🤖 Automatic WhatsApp reminders: Qwen writes a polite reminder for customers who are due</span></label>
     <details><summary>Danger zone</summary>
       <button id="clearLib" class="danger">Delete all library letters</button>
       <button id="clearReview" class="danger">Delete all unsure letters</button>
@@ -319,6 +344,17 @@
       <div class="row"><input id="scanAddr" dir="ltr" inputmode="url" placeholder="10.0.0.8" autocomplete="off"><button id="scanAddrGo" type="button" data-he="הוסף">Add</button></div>
     </details>
     <div id="scanMsg" class="small"></div>
+  </div>
+</div>
+<!-- ASK QWEN: help with the app, or a question about a customer -->
+<div id="askBox" class="zoom-box" hidden role="dialog" aria-modal="true" aria-labelledby="askTitle">
+  <div class="zoom-card">
+    <div class="zoom-top"><b id="askTitle"></b><button id="askClose" class="icon-btn" type="button" aria-label="Close">✕</button></div>
+    <p id="askText" class="small"></p>
+    <textarea id="askInput" rows="2" maxlength="400" dir="rtl"></textarea>
+    <div class="row"><button id="askGo" class="primary" type="button" data-he="שאל">Ask</button><button id="askMic" type="button" class="mic" hidden data-he="🎤 דבר">🎤 Speak</button></div>
+    <div id="askStatus" class="small"></div>
+    <div id="askAnswer" class="ai-answer"></div>
   </div>
 </div>
 <!-- WHY: the sofer explains a choice in his own words (typing or voice) -->

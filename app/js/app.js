@@ -26,6 +26,8 @@ import { openImageFile, FileProblem } from './fileread.js';
 import { homography } from './klaf.js';
 import { readPixels, pixelMode, pixelHelp } from './pixels.js';
 import { aiStatus, learnFromWords as aiLearn, workQueue, getRules, deleteRule, pendingCount, rulesFor, styleRules, viewPng } from './ai-local.js';
+import { explainSpot, askSpot, guessLetter, customerSummary, reminderText, findConflicts, whichCustomer, helpAnswer } from './ai-features.js';
+import { KIND_WORDS } from './level.js';
 translatePage(HE_APP);
 
 const $ = (id) => document.getElementById(id);
@@ -72,6 +74,7 @@ async function init() {
   state.modelJson = (await db.get('model')) || null;
   state.sens = (await db.get('sens')) ?? 0.15;
   showOk = (await db.get('showOk')) ?? true;
+  sortMode = (await db.get('sortMode')) || 'order';
   if (ON_PC) {
     // the PC screen and this app share the pairing code, so a check made on the PC goes straight into the PC program
     const s = await getSettings();
@@ -163,6 +166,7 @@ async function openCustomers() {
       li.onclick = () => openCustomer(d.customer.uid);
       $('dueUl').appendChild(li);
     }
+    showReminders(due);
     $('dueCal').onclick = () => downloadCalendar(due, 'mezuzah-checks-due');
   } else box.innerHTML = `<p class="small">${T('Nothing is due in the next 30 days.', 'אין בדיקות ב־30 הימים הקרובים.')}</p>`;
   await fillCustList();
@@ -297,7 +301,7 @@ async function refreshHome() {
   $('dueBanner').textContent = due.length ? `🔔 ${T(`${due.length} mezuzah check${due.length > 1 ? 's are' : ' is'} due${over ? ` (${over} overdue)` : ' soon'}`, `${due.length} בדיקות מזוזה ${over ? `(${over} באיחור)` : 'בקרוב'}`)}: ${due.slice(0, 3).map((d) => d.customer.name).join(', ')}${due.length > 3 ? '…' : ''}` : '';
   $('dueBanner').onclick = () => show('customers');
   $('pcLink').hidden = location.hostname === 'moamar2458.github.io';
-  showAiLine();
+  showAiLine(); showDaily();
   $('homeStatus').innerHTML = `${T(`Library: <b>${nSamples}</b> sure letters · <b>${nReview}</b> to review · <b>${nScans}</b> mezuzot checked`, `ספרייה: <b>${nSamples}</b> אותיות בטוחות · <b>${nReview}</b> לבדיקה · <b>${nScans}</b> מזוזות נבדקו`)}<br>${model}<br><span id="syncLine"></span>`;
   showSyncStatus();
 }
@@ -760,6 +764,7 @@ async function openCert() {
   for (const r of document.querySelectorAll('input[name=verdict]')) r.checked = !!(scan.result && scan.result.verdict === r.value);
   $('certNotes').value = (scan.result && scan.result.notes) || '';
   $('certMsg').textContent = scan.result ? `${T('Saved', 'נשמר')} ${dateTimeStr(scan.result.date)}` : '';
+  $('sumBox').hidden = !scan.aiSummary; $('sumText').value = scan.aiSummary || ''; $('sumMsg').textContent = '';
   certPreview();
 }
 $('certBtn').onclick = openCert;
@@ -903,11 +908,14 @@ function showReport(res, learned) {
   catFilter = null;
   $('showOk').checked = showOk;
   for (const is of res.issues || []) markOkLike(is);
+  $('sortSel').value = sortMode;
+  if (sortMode !== 'order') sortBy(res.issues || [], res);
   const nOk = (res.issues || []).filter((is) => is.okLike).length;
   $('showOkRow').hidden = !nOk;
   $('showOkN').textContent = nOk;
   showAiReport();
-  showStyleBox(); showLevelBox(); fillIssueList(); fillCatBar();
+  showStyleBox();
+  explainSpots(res); showLevelBox(); fillIssueList(); fillCatBar();
   setZoom(1);
   updatePageBar();
 }
@@ -1054,6 +1062,9 @@ function fillIssueList() {
       sn.textContent = `💬 ${T('You answered a similar place before', 'ענית על מקום דומה בעבר')}: ${kindTxt}${prev ? ` – "${prev}"` : ''}`;
     }
     if (is.okLike) li.classList.add('ok-like');
+    li._is = is;
+    const aw = document.createElement('span'); aw.className = 'ai-why'; li.querySelector('.body').appendChild(aw);
+    showAiWhy(li, is);
     for (const r of is.rules || []) {
       const rn = document.createElement('span'); rn.className = `rule-note${r.verdict === 'kosher' ? ' ok' : ''}`;
       rn.textContent = `${r.verdict === 'kosher' ? '✓' : '📏'} ${T('Your rule', 'כלל שלך')}${r.verdict === 'kosher' ? T(' (kosher)', ' (כשר)') : ''}: ${r.rule}${r.lookAt ? ` – ${r.lookAt}` : ''}`;
@@ -1124,7 +1135,7 @@ async function saveAnswer(is, k, verdict, li, why) {
     await saveSpot(rec); await queueMarks(rec); spotsChanged();
   }
   // the words → the local AI, which makes a rule of them for later checks
-  if (is.answer.why && scan) learnFromWords({ kind: 'spot', letter: label || null, verdict, why: is.answer.why, issueKind: is.kind, note: is.why || is.note || '', image: sv ? viewPng(sv.zoom) : null, scanUid: scan.uid, place: k });
+  if (is.answer.why && scan) learnFromWords({ kind: 'spot', letter: label || null, verdict, why: is.answer.why, issueKind: is.kind, note: is.why || is.note || '', image: spotImage(current, is) || (sv ? viewPng(sv.zoom) : null), scanUid: scan.uid, place: k });
   // kosher = the letter is a good example of itself: it goes into the letter library (training the letter AI)
   if (verdict === 'kosher' && scan && is.li !== undefined && current.boxes && current.boxes[is.li]) {
     const b = current.boxes[is.li].b;
@@ -1221,7 +1232,8 @@ function drawSpot() {
   $('spotTitle').textContent = cat && at >= 0
     ? `${T('Place', 'מקום')} ${spot.k + 1} · ${at + 1} ${T('of', 'מתוך')} ${ids.length} ${T(cat[2], cat[3])}`
     : `${T('Place', 'מקום')} ${spot.k + 1} ${T('of', 'מתוך')} ${n}`;
-  $('spotWhy').textContent = is.why || is.note || '';
+  $('spotWhy').textContent = (is.why || is.note || '') + (is.aiWhy ? `\n🤖 ${is.aiWhy}` : '');
+  if (spotQFor !== is) { spotQFor = is; $('spotQ').value = ''; $('spotQA').hidden = true; }
   $('spotWhy').classList.toggle('ok', !!is.okLike && (!is.answer || is.answer.verdict === 'kosher'));
   const okNote = is.okLike ? [...(is.rules || []).filter((r) => r.verdict === 'kosher').map((r) => r.rule), ...((is.prevKind ?? is.taughtKind) === 'good' && (is.prevNote ?? is.taughtNote) ? [is.prevNote ?? is.taughtNote] : [])] : [];
   $('spotOk').hidden = !okNote.length;
@@ -1241,24 +1253,7 @@ function drawSpot() {
   const side = Math.max(4 * lh, SPOT_LETTERS * lh * spot.size); // report pixels shown across the box
   const k = S / side; // canvas pixels per report pixel
   const toC = (x, y) => [(x - px) * k + S / 2, (y - py) * k + S / 2];
-  const map = photoMap(res);
-  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-  if (map) {
-    // the full-resolution photo, straightened around this place (the perspective is almost flat in 3 cm)
-    const [ox, oy] = map(px, py), e = lh;
-    const [ax, ay] = map(px + e, py), [bx, by] = map(px, py + e);
-    const j = [(ax - ox) / e, (ay - oy) / e, (bx - ox) / e, (by - oy) / e]; // photo pixels per report pixel
-    const det = j[0] * j[3] - j[1] * j[2];
-    const m = [j[3] / det * k, -j[1] / det * k, -j[2] / det * k, j[0] / det * k]; // photo → canvas
-    ctx.setTransform(m[0], m[1], m[2], m[3], S / 2 - (m[0] * ox + m[2] * oy), S / 2 - (m[1] * ox + m[3] * oy));
-    ctx.drawImage(res.src.img, 0, 0);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-  } else {
-    // an older check: only the saved klaf picture is left
-    if (!res.cleanCv) { res.cleanCv = document.createElement('canvas'); res.cleanCv.width = res.w; res.cleanCv.height = res.h; res.cleanCv.getContext('2d').putImageData(new ImageData(res.rgba, res.w, res.h), 0, 0); }
-    const [x0, y0] = [px - side / 2, py - side / 2];
-    ctx.drawImage(res.cleanCv, x0, y0, side, side, 0, 0, S, S);
-  }
+  paintAround(ctx, S, res, px, py, side);
   $('spotScale').textContent = T(`≈ ${Math.round(3 * spot.size * 10) / 10} cm of the klaf`, `≈ ${Math.round(3 * spot.size * 10) / 10} ס״מ מהקלף`);
   if (spot.marks) paintSpotMarks(ctx, res.issues, spot.k, toC, k, S);
   spot.k2 = k / S * cv.clientWidth; // screen pixels per report pixel (for dragging)
@@ -1280,6 +1275,42 @@ $('spotCanvas').addEventListener('pointermove', (e) => {
 });
 const endSpotDrag = () => { spotDrag = null; $('spotCanvas').classList.remove('dragging'); };
 $('spotCanvas').addEventListener('pointerup', endSpotDrag); $('spotCanvas').addEventListener('pointercancel', endSpotDrag);
+/** Paint the photo around (px, py) of the report picture onto a square canvas of S pixels that shows `side` report pixels. */
+function paintAround(ctx, S, res, px, py, side) {
+  const lh = res.letterH || (res.quality && res.quality.letterHeightPx) || 40;
+  const k = S / side;
+  const map = photoMap(res);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  if (map) {
+    // the full-resolution photo, straightened around this place (the perspective is almost flat in 3 cm)
+    const [ox, oy] = map(px, py), e = lh;
+    const [ax, ay] = map(px + e, py), [bx, by] = map(px, py + e);
+    const j = [(ax - ox) / e, (ay - oy) / e, (bx - ox) / e, (by - oy) / e]; // photo pixels per report pixel
+    const det = j[0] * j[3] - j[1] * j[2];
+    const m = [j[3] / det * k, -j[1] / det * k, -j[2] / det * k, j[0] / det * k]; // photo → canvas
+    ctx.setTransform(m[0], m[1], m[2], m[3], S / 2 - (m[0] * ox + m[2] * oy), S / 2 - (m[1] * ox + m[3] * oy));
+    ctx.drawImage(res.src.img, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  } else {
+    // an older check: only the saved klaf picture is left
+    if (!res.cleanCv) { res.cleanCv = document.createElement('canvas'); res.cleanCv.width = res.w; res.cleanCv.height = res.h; res.cleanCv.getContext('2d').putImageData(new ImageData(res.rgba, res.w, res.h), 0, 0); }
+    const [x0, y0] = [px - side / 2, py - side / 2];
+    ctx.drawImage(res.cleanCv, x0, y0, side, side, 0, 0, S, S);
+  }
+}
+/**
+ * A small sharp picture of a marked place (the letter and its neighbours, the place in the middle) from the full photo,
+ * as base64 JPEG for Qwen – so Qwen sees the letter itself, not only the words.
+ */
+function spotImage(res, is, S = 256) {
+  try {
+    const lh = res.letterH || (res.quality && res.quality.letterHeightPx) || 40;
+    const c = document.createElement('canvas'); c.width = c.height = S;
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#ddd'; ctx.fillRect(0, 0, S, S);
+    paintAround(ctx, S, res, is.px ?? is.x, is.py ?? is.y, 3.2 * lh);
+    return c.toDataURL('image/jpeg', 0.88).split(',')[1];
+  } catch { return null; }
+}
 /** Thin marks for the big zoom: the letter, the exact place with an arrow, and the number. */
 function paintSpotMarks(ctx, issues, sel, toC, k, S) {
   const u = S / 360; // about one screen pixel
@@ -1414,10 +1445,13 @@ async function openReview() {
     const cell = document.createElement('div'); cell.className = 'cell';
     const cv = document.createElement('canvas'); drawCrop(cv, it.view); cell.appendChild(cv);
     const g = document.createElement('span'); g.className = 'guess'; g.textContent = it.guess || '?'; cell.appendChild(g);
+    const ag = document.createElement('span'); ag.className = 'ai-guess'; cell.appendChild(ag); showAiGuess(cell, it);
+    cell._it = it;
     cell.onclick = () => selectReview(it, cell);
     grid.appendChild(cell);
   }
   $('reviewMore').hidden = reviewItems.length < reviewLimit;
+  guessReview();
 }
 $('reviewMore').onclick = () => { reviewLimit += 120; openReview(); };
 function selectReview(it, cell) {
@@ -1427,6 +1461,7 @@ function selectReview(it, cell) {
   $('reviewGuess').textContent = it.guess ? (getLang() === 'he' ? it.guess : `${it.guess} (${LETTER_NAMES[it.guess]})`) : T('unknown', 'לא ידוע');
   $('reviewYesL').textContent = it.guess || '';
   $('reviewYes').hidden = !it.guess;
+  showAiGuessPanel(it);
   $('reviewPanel').hidden = false;
 }
 async function decide(label) {
@@ -1564,6 +1599,7 @@ function ruleMade(rule) {
   // a rule made now also speaks about the places of the check on the screen
   if (current && current.issues && !$('report').hidden) { addRuleNotes(current.issues).then(() => { fillIssueList(); applyCat(); showAiReport(); }); }
   toast(`📏 ${T('New rule learned', 'נלמד כלל חדש')}: ${rule.rule}`);
+  if (rule.verdict !== 'style') checkConflicts(rule.id);
 }
 function learnFromWords(item) { aiLearn(item, ruleMade).then(showAiLine).catch(() => {}); showAiLine(); }
 function toast(text) {
@@ -1575,7 +1611,8 @@ const aiStateHtml = (st) => st.state === 'ok' ? `<span class="ai-state ok">✓ $
   : `<span class="ai-state off">${st.state === 'nomodel' ? T('Qwen is not downloaded', 'Qwen לא הורד') : T('not connected', 'לא מחובר')}</span>`;
 async function showAiLine() {
   const [st, n, wait] = await Promise.all([aiStatus(), getRules().then((r) => r.length), pendingCount()]);
-  $('aiLine').innerHTML = `🤖 ${T('Local AI (Qwen)', 'בינה מקומית (Qwen)')}: ${aiStateHtml(st)} · ${T(`${n} rules learned`, `${n} כללים נלמדו`)}${wait ? ` · ${T(`${wait} explanations waiting`, `${wait} הסברים ממתינים`)}` : ''}`;
+  const nc = ((await db.get('aiConflicts')) || []).length;
+  $('aiLine').innerHTML = `🤖 ${T('Local AI (Qwen)', 'בינה מקומית (Qwen)')}: ${aiStateHtml(st)} · ${T(`${n} rules learned`, `${n} כללים נלמדו`)}${wait ? ` · ${T(`${wait} explanations waiting`, `${wait} הסברים ממתינים`)}` : ''}${nc ? ` · <button class="link" data-go="library">⚠ ${T(`${nc} rules disagree`, `${nc} סתירות בין כללים`)}</button>` : ''}`;
 }
 async function showAiReport() {
   const el = $('aiReportLine'); if (!el) return;
@@ -1635,7 +1672,8 @@ async function openLibrary() {
     } catch { /* ignore */ }
   }
   $('modelInfo').textContent = info;
-  showSpotList(); showAiSection();
+  showSpotList(); showAiSection(); showConflicts();
+  $('aiDaily').checked = !!(await db.get('aiDaily')); $('aiRemind').checked = !!(await db.get('aiRemind'));
   $('sens').value = state.sens; $('sensLbl').textContent = state.sens;
   const ss = await getSettings();
   $('pairCode').value = ss.code; $('pcUrl').value = ss.url;
@@ -1741,6 +1779,411 @@ async function openHistory() {
       cv.hidden = false; cv.scrollIntoView({ behavior: 'smooth' });
     };
     ul.appendChild(li);
+  }
+}
+
+
+// =====================================================================================================
+// The local AI (Qwen) helping in the app. Everything waits in one line (ai-local.js) and runs in the background;
+// when Qwen is not connected, nothing changes. Qwen only helps: the sofer decides.
+// =====================================================================================================
+const aiOk = async () => (await aiStatus()).state === 'ok';
+const kindHe = (k) => (KIND_WORDS[k] || ['', ''])[1] || k;
+const thinking = () => T('🤖 Qwen is thinking… (on this PC it can take a minute or two)', '🤖 Qwen חושב… (במחשב הזה זה יכול לקחת דקה-שתיים)');
+const qwenErr = (e) => `${T('Qwen could not answer', 'Qwen לא הצליח לענות')}: ${e && e.message === 'not connected' ? T('not connected', 'לא מחובר') : (e && e.message) || ''}`;
+const waLink = (phone, text) => {
+  let d = String(phone || '').replace(/\D/g, '');
+  if (d.startsWith('0')) d = '972' + d.slice(1);
+  return `https://wa.me/${d}?text=${encodeURIComponent(text)}`;
+};
+async function copyText(text, msgEl) {
+  try { await navigator.clipboard.writeText(text); if (msgEl) msgEl.textContent = T('Copied ✓', 'הועתק ✓'); }
+  catch { prompt(T('Copy this text:', 'העתק את הטקסט:'), text); }
+}
+
+// ---------- 6 + 11: Qwen explains every red place, and how serious it looks ----------
+let explainJob = 0;
+function showAiWhy(li, is) {
+  const el = li.querySelector('.ai-why'); if (!el) return;
+  el.textContent = is.aiWhy ? `🤖 ${is.aiWhy}${is.aiLevel ? ` · ${[, T('light', 'קל'), T('not clear', 'לא ברור'), T('serious', 'חמור')][is.aiLevel]}` : ''}` : '';
+}
+const isRed = (is) => !is.answer && !is.okLike;
+async function explainSpots(res) {
+  const job = ++explainJob;
+  if (!res || !res.issues || !(await aiOk())) return;
+  const todo = res.issues.filter((is) => isRed(is) && !is.aiWhy);
+  if (!todo.length) return;
+  const rules = await getRules();
+  const scan = state.lastScan;
+  let n = 0;
+  for (const is of todo) {
+    if (job !== explainJob || current !== res) return; // another check was opened
+    if (!isRed(is) || is.aiWhy) continue;
+    if (current === res) $('aiReportLine').textContent = `🤖 ${T(`Qwen is explaining the red places: ${n + 1} of ${todo.length} (slow – you can keep working)`, `Qwen מסביר את המקומות האדומים: ${n + 1} מתוך ${todo.length} (לאט – אפשר להמשיך לעבוד)`)}`;
+    try {
+      const r = await explainSpot({ image: spotImage(res, is), letter: is.label || '', note: is.why || is.note, kindHe: kindHe(is.kind), rules: rulesFor(rules, is), base: Math.round(BASE_SEV[is.kind] ?? 2) });
+      is.aiWhy = r.why; is.aiLevel = r.level;
+    } catch { if (!(await aiOk())) break; }
+    n++;
+    for (const li of $('issueList').children) if (li._is === is) showAiWhy(li, is);
+    if (!$('spotBox').hidden && current.issues[spot.k] === is) drawSpot();
+  }
+  if (job !== explainJob) return;
+  if (scan && scan.issues === res.issues) { await db.put('scans', scan); await queueScanUpdate(scan.uid, { issues: scan.issues }); runSync(); }
+  if (current === res) { showAiReport(); if (sortMode !== 'order' && $('spotBox').hidden) applySort(); }
+}
+
+// ---------- 11: the order of the places ----------
+let sortMode = 'order';
+const BASE_SEV = { missing: 3, extra: 3, touch: 3, bridge: 3, broken: 3, pieces: 3, hole: 3, closed: 3, leg: 3, wrong: 3, thin: 2, shape: 2, taught: 2, space: 1, style: 1, retouch: 1 };
+function severity(is) {
+  if (is.answer) return is.answer.verdict === 'pasul' ? 3.5 : is.answer.verdict === 'mehudar' ? 1 : 0;
+  if (is.okLike) return 0.5;
+  return is.aiLevel ?? BASE_SEV[is.kind] ?? 2;
+}
+function sortBy(issues, res) {
+  sortIssues(issues, res.letterH || (res.quality && res.quality.letterHeightPx) || 40);
+  if (sortMode === 'order') return;
+  const pos = new Map(issues.map((is, i) => [is, i]));
+  const dir = sortMode === 'serious' ? -1 : 1;
+  issues.sort((a, b) => dir * (severity(a) - severity(b)) || pos.get(a) - pos.get(b));
+}
+function applySort() {
+  if (!current || !current.issues) return;
+  closeSpot();
+  sortBy(current.issues, current);
+  drawReport(current); fillIssueList(); applyCat();
+}
+$('sortSel').onchange = async () => { sortMode = $('sortSel').value; await db.set('sortMode', sortMode); applySort(); };
+
+// ---------- 8: ask Qwen about a place, in your own words ----------
+let spotQFor = null;
+$('spotQ').placeholder = T('e.g. Is this letter touching?', 'למשל: האם האות הזאת נוגעת?');
+$('spotQMic').hidden = !Speech;
+$('spotQMic').onclick = () => listen($('spotQ'), $('spotQMic'), () => {});
+$('spotQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('spotQGo').click(); } e.stopPropagation(); });
+$('spotQGo').onclick = async () => {
+  const question = $('spotQ').value.trim(); if (!question || !current) return;
+  const is = current.issues[spot.k], out = $('spotQA');
+  out.hidden = false; out.textContent = thinking();
+  if (!(await aiOk())) { out.textContent = T('Qwen is not connected (Library & AI → Local AI).', 'Qwen לא מחובר (ספרייה ובינה ← בינה מקומית).'); return; }
+  try {
+    const all = await getRules();
+    const near = rulesFor(all, is);
+    const rules = [...near, ...all.filter((r) => !near.includes(r) && r.verdict !== 'style')].slice(0, 12);
+    const a = await askSpot({ image: spotImage(current, is), question, letter: is.label || '', note: is.why || is.note, rules });
+    if (current.issues[spot.k] === is) out.textContent = `🤖 ${a}`;
+  } catch (e) { out.textContent = qwenErr(e); }
+};
+
+// ---------- 7: a short summary for the customer ----------
+const VERDICT_HE = { kosher: 'כשר', pasul: 'פסול', mehudar: 'בעיית הידור' };
+$('sumGo').onclick = async () => {
+  const scan = state.lastScan; if (!scan) return;
+  if (!(await aiOk())) { $('sumMsg').textContent = T('Qwen is not connected (Library & AI → Local AI).', 'Qwen לא מחובר (ספרייה ובינה ← בינה מקומית).'); return; }
+  const d = await certData();
+  const v = VERDICTS.find((x) => x.id === d.verdict);
+  const answers = (scan.issues || []).filter((is) => is.answer).map((is) => `${VERDICT_HE[is.answer.verdict] || ''}${is.label ? ` (אות ${is.label})` : ''}${is.answer.why ? `: ${is.answer.why}` : ''}`).join('; ');
+  $('sumMsg').textContent = thinking(); $('sumGo').disabled = true;
+  try {
+    const text = await customerSummary({
+      customer: scan.customerName || '', item: scan.itemName || '', date: dateStr(scan.date), verdict: v ? v.he : '', notes: d.notes,
+      answers, business: [d.business.sofer, d.business.name].filter(Boolean).join(' – '), nextDate: d.nextDate ? dateStr(d.nextDate) : '',
+    });
+    $('sumText').value = text; $('sumBox').hidden = false; $('sumMsg').textContent = T('You can change the text before sending.', 'אפשר לשנות את הטקסט לפני השליחה.');
+    scan.aiSummary = text; await db.put('scans', scan);
+  } catch (e) { $('sumMsg').textContent = qwenErr(e); }
+  finally { $('sumGo').disabled = false; }
+};
+$('sumCopy').onclick = () => copyText($('sumText').value, $('sumMsg'));
+$('sumWa').onclick = async () => {
+  const scan = state.lastScan, c = scan && scan.customerUid ? await C.getCustomer(scan.customerUid) : null;
+  const text = $('sumText').value;
+  if (c && c.phone) window.open(waLink(c.phone, text), '_blank');
+  else window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+};
+$('sumPrint').onclick = () => {
+  const w = window.open('', '_blank'); if (!w) return;
+  w.document.write(`<!doctype html><html dir="rtl" lang="he"><meta charset="utf-8"><title>${T('Mezuzah check', 'בדיקת מזוזה')}</title><body style="font:18px/1.6 system-ui,sans-serif;max-width:640px;margin:40px auto;white-space:pre-wrap">${escapeHtml($('sumText').value)}</body></html>`);
+  w.document.close(); w.focus(); w.print();
+};
+$('sumToCert').onclick = () => { const n = $('certNotes'); n.value = (n.value ? n.value + '\n' : '') + $('sumText').value; certPreview(); $('sumMsg').textContent = T('Added to the notes ✓', 'נוסף להערות ✓'); };
+
+// ---------- 9: Qwen goes through the unsure letters first ----------
+let guessJob = 0;
+function showAiGuess(cell, it) {
+  const el = cell.querySelector('.ai-guess'); if (!el) return;
+  el.textContent = it.aiGuess ? `🤖${it.aiGuess === 'none' ? '✗' : it.aiGuess}` : '';
+}
+function showAiGuessPanel(it) {
+  const row = $('reviewAiRow'), ok = $('reviewAiOk');
+  if (!it.aiGuess) { row.hidden = ok.hidden = true; return; }
+  row.hidden = ok.hidden = false;
+  if (it.aiGuess === 'none') { row.textContent = T('🤖 Qwen thinks: not a letter', '🤖 Qwen חושב: זו לא אות'); ok.textContent = T('✓ OK – not a letter', '✓ אישור – לא אות'); ok.onclick = () => decide(null); }
+  else {
+    const agree = it.guess === it.aiGuess;
+    row.textContent = `🤖 ${T('Qwen thinks', 'Qwen חושב')}: ${it.aiGuess}${agree ? T(' – like the app', ' – כמו האפליקציה') : it.guess ? T(` (the app thought ${it.guess})`, ` (האפליקציה חשבה ${it.guess})`) : ''}`;
+    ok.textContent = T(`✓ OK, it is ${it.aiGuess}`, `✓ אישור, זו ${it.aiGuess}`); ok.onclick = () => decide(it.aiGuess);
+    if (agree) $('reviewYes').hidden = true; // one button is enough
+  }
+}
+async function guessReview() {
+  const job = ++guessJob;
+  const todo = reviewItems.filter((it) => !it.aiGuess);
+  if (!todo.length || !(await aiOk())) { $('reviewAi').textContent = ''; return; }
+  let n = 0;
+  for (const it of todo) {
+    if (job !== guessJob || $('review').hidden) break;
+    if (!reviewItems.includes(it)) continue;
+    $('reviewAi').textContent = `🤖 ${T(`Qwen is going through the letters: ${n + 1} of ${todo.length}. Tap OK or fix.`, `Qwen עובר על האותיות: ${n + 1} מתוך ${todo.length}. לחץ אישור או תקן.`)}`;
+    try { it.aiGuess = await guessLetter({ image: viewPng(it.zoom || it.view) }); } catch { if (!(await aiOk())) break; continue; }
+    n++;
+    if (reviewItems.includes(it)) { await db.put('review', it); for (const c of $('reviewGrid').children) if (c._it === it) showAiGuess(c, it); if (reviewSel && reviewSel.it === it) showAiGuessPanel(it); }
+  }
+  if (job === guessJob) $('reviewAi').textContent = n ? T('🤖 Qwen suggested a letter for each one (🤖 next to the letter).', '🤖 Qwen הציע אות לכל אחת (🤖 ליד האות).') : '';
+}
+
+// ---------- 10: rules that disagree ----------
+const conflictsOf = async () => (await db.get('aiConflicts')) || [];
+async function checkConflicts(onlyId = null) {
+  if (!(await aiOk())) return 0;
+  const rules = await getRules();
+  let found;
+  try { found = await findConflicts(rules, onlyId); } catch { return 0; }
+  const ids = new Set(rules.map((r) => r.id));
+  const dismissed = new Set((await db.get('aiConflictsOk')) || []);
+  const key = (c) => [c.a, c.b].sort().join('|');
+  const list = (await conflictsOf()).filter((c) => ids.has(c.a) && ids.has(c.b));
+  let added = 0;
+  for (const c of found) if (!dismissed.has(key(c)) && !list.some((o) => key(o) === key(c))) { list.push(c); added++; }
+  await db.set('aiConflicts', list);
+  if (added) toast(`⚠ ${T('Two of your rules disagree – see Library & AI', 'שניים מהכללים שלך סותרים – ראה ספרייה ובינה')}`);
+  showAiLine(); if (!$('library').hidden) showConflicts();
+  return added;
+}
+$('aiConflictsGo').onclick = async () => {
+  const box = $('aiConflicts');
+  if (!(await aiOk())) { box.innerHTML = `<p class="small">${T('Qwen is not connected.', 'Qwen לא מחובר.')}</p>`; return; }
+  $('aiConflictsGo').disabled = true; box.innerHTML = `<p class="small">${thinking()}</p>`;
+  const added = await checkConflicts();
+  $('aiConflictsGo').disabled = false;
+  await showConflicts();
+  if (!added && !(await conflictsOf()).length) box.innerHTML = `<p class="small">✓ ${T('No disagreements were found between your rules.', 'לא נמצאו סתירות בין הכללים שלך.')}</p>`;
+};
+async function showConflicts() {
+  const box = $('aiConflicts'); box.innerHTML = '';
+  const rules = await getRules(), by = new Map(rules.map((r) => [r.id, r]));
+  const list = (await conflictsOf()).filter((c) => by.has(c.a) && by.has(c.b));
+  for (const c of list) {
+    const A = by.get(c.a), B = by.get(c.b);
+    const card = document.createElement('div'); card.className = 'conflict';
+    card.innerHTML = `<div class="conflict-why"><b>⚠ ${T('These two rules disagree', 'שני הכללים האלה סותרים')}</b><br><span></span></div><div class="conflict-pair"></div>
+      <div class="row wrap"><button type="button" class="explain">🎤 ${T('I will explain in my own words', 'אסביר במילים שלי')}</button><button type="button" class="dismiss">${T('They do not disagree', 'הם לא סותרים')}</button></div>`;
+    card.querySelector('.conflict-why span').textContent = c.why;
+    for (const [R, O] of [[A, B], [B, A]]) {
+      const side = document.createElement('div'); side.className = 'conflict-side';
+      side.innerHTML = `${R.img ? '<img alt="">' : `<div class="noimg">${T('no picture', 'אין תמונה')}</div>`}<b></b><div class="small"></div><button type="button" class="primary">✓ ${T('This rule is right', 'הכלל הזה נכון')}</button>`;
+      if (R.img) side.querySelector('img').src = `data:image/jpeg;base64,${R.img}`;
+      side.querySelector('b').textContent = `${R.verdict === 'kosher' ? '✓ ' + T('kosher', 'כשר') : R.verdict === 'mehudar' ? '★ ' + T('mehudar', 'הידור') : '✗ ' + T('not kosher', 'פסול')}: ${R.rule}`;
+      side.querySelector('.small').textContent = `${T('From your words', 'מהמילים שלך')}: "${(R.from && R.from.why) || ''}" · ${dateStr(R.date)}`;
+      side.querySelector('button').onclick = async () => {
+        if (!confirm(T(`Keep this rule and delete the other one?\n"${O.rule}"`, `להשאיר את הכלל הזה ולמחוק את השני?\n"${O.rule}"`))) return;
+        await deleteRule(O.id); await db.set('aiConflicts', (await conflictsOf()).filter((x) => x !== c && x.a !== O.id && x.b !== O.id));
+        showConflicts(); showAiSection(); showAiLine();
+      };
+      card.querySelector('.conflict-pair').appendChild(side);
+    }
+    card.querySelector('.explain').onclick = async () => {
+      const why = await askWhy({ title: T('Which is right, and when?', 'מה נכון, ומתי?'), text: T(`Rule 1: "${A.rule}"\nRule 2: "${B.rule}"\nExplain what is right. Qwen will write one rule instead of both.`, `כלל 1: "${A.rule}"\nכלל 2: "${B.rule}"\nהסבר מה נכון. Qwen יכתוב כלל אחד במקום שניהם.`) });
+      if (!why) return;
+      await db.set('aiConflicts', (await conflictsOf()).filter((x) => x !== c));
+      learnFromWords({ kind: 'conflict', why, ruleA: A.rule, ruleB: B.rule, image: A.img || B.img, replaces: [A.id, B.id], key: `conflict:${A.id}:${B.id}`, letter: (A.letters || [])[0] || null });
+      card.innerHTML = `<p class="small">${T('Saved. Qwen is writing the new rule…', 'נשמר. Qwen כותב את הכלל החדש…')}</p>`;
+    };
+    card.querySelector('.dismiss').onclick = async () => {
+      const ok = (await db.get('aiConflictsOk')) || []; ok.push([c.a, c.b].sort().join('|')); await db.set('aiConflictsOk', ok.slice(-500));
+      await db.set('aiConflicts', (await conflictsOf()).filter((x) => x !== c)); showConflicts(); showAiLine();
+    };
+    box.appendChild(card);
+  }
+}
+
+// ---------- 12: a daily summary of what Qwen learned ----------
+$('aiDaily').onchange = async () => { await db.set('aiDaily', $('aiDaily').checked); if ($('aiDaily').checked && !(await db.get('aiDailySeen'))) await db.set('aiDailySeen', Date.now() - 864e5); };
+async function showDaily() {
+  const box = $('aiDailyBox'); box.hidden = true;
+  if (!(await db.get('aiDaily'))) return;
+  const seen = (await db.get('aiDailySeen')) || 0;
+  if (new Date(seen).toDateString() === new Date().toDateString()) return; // once a day
+  const fresh = (await getRules()).filter((r) => r.date > seen);
+  if (!fresh.length) return;
+  box.hidden = false;
+  box.innerHTML = `<b>🤖 ${T(`What Qwen learned since ${dateStr(seen)} (${fresh.length} new rules)`, `מה ש־Qwen למד מאז ${dateStr(seen)} (${fresh.length} כללים חדשים)`)}</b>
+    <div class="small">${T('Check that it understood you. 🗑 deletes a rule that is wrong.', 'בדוק שהוא הבין אותך. 🗑 מוחק כלל שגוי.')}</div><div class="ai-rules"></div>
+    <div class="row"><button type="button" class="primary">${T('I checked ✓', 'בדקתי ✓')}</button></div>`;
+  const list = box.querySelector('.ai-rules');
+  for (const r of fresh) {
+    const d = document.createElement('div');
+    d.innerHTML = '<span><b></b><br><span class="small"></span></span><button type="button">🗑</button>';
+    d.querySelector('b').textContent = r.rule;
+    d.querySelector('.small').textContent = `${T('From your words', 'מהמילים שלך')}: "${(r.from && r.from.why) || ''}"`;
+    d.querySelector('button').onclick = async () => { await deleteRule(r.id); d.remove(); showAiLine(); };
+    list.appendChild(d);
+  }
+  box.querySelector('.row button').onclick = async () => { await db.set('aiDailySeen', Date.now()); box.hidden = true; };
+}
+
+// ---------- 14: polite WhatsApp reminders for customers who are due ----------
+$('aiRemind').onchange = async () => { await db.set('aiRemind', $('aiRemind').checked); };
+async function showReminders(due) {
+  const auto = !!(await db.get('aiRemind'));
+  const cache = (await db.get('aiReminders')) || {};
+  const business = (await db.get('business')) || {};
+  const byCust = new Map();
+  for (const d of due) { if (!byCust.has(d.customer.uid)) byCust.set(d.customer.uid, { customer: d.customer, items: [], due: d.due }); byCust.get(d.customer.uid).items.push(d.item); }
+  const box = document.createElement('div'); box.className = 'reminders';
+  $('dueBox').appendChild(box);
+  const todo = [];
+  for (const g of byCust.values()) {
+    const key = `${g.customer.uid}:${new Date(g.due).toDateString()}`;
+    const row = document.createElement('div'); row.className = 'reminder';
+    row.innerHTML = `<b></b> <button type="button" class="make">🤖 ${T('WhatsApp reminder', 'תזכורת לוואטסאפ')}</button><div class="out" hidden><textarea rows="3" dir="rtl"></textarea><div class="row wrap"><button type="button" class="wa primary">💬 ${T('Send on WhatsApp', 'שלח בוואטסאפ')}</button><button type="button" class="cp">📋 ${T('Copy', 'העתק')}</button></div></div><div class="small msg"></div>`;
+    row.querySelector('b').textContent = g.customer.name;
+    const ta = row.querySelector('textarea'), msg = row.querySelector('.msg');
+    const showText = (t) => { ta.value = t; row.querySelector('.out').hidden = false; row.querySelector('.make').hidden = true; msg.textContent = g.customer.phone ? '' : T('No phone number for this customer – add it in the customer card, or send from WhatsApp yourself.', 'אין מספר טלפון ללקוח הזה – הוסף אותו בכרטיס הלקוח, או שלח בעצמך מוואטסאפ.'); };
+    const make = async (now) => {
+      if (!(await aiOk())) { msg.textContent = T('Qwen is not connected.', 'Qwen לא מחובר.'); return; }
+      msg.textContent = thinking();
+      try {
+        const t = await reminderText({ customer: g.customer.name, items: g.items.map((it) => ({ name: it.name, last: it.lastCheck ? dateStr(it.lastCheck) : '' })), business: [business.sofer, business.name].filter(Boolean).join(' – '), now });
+        const c = (await db.get('aiReminders')) || {}; c[key] = t; await db.set('aiReminders', c);
+        showText(t);
+      } catch (e) { msg.textContent = qwenErr(e); }
+    };
+    row.querySelector('.make').onclick = () => make(true);
+    row.querySelector('.wa').onclick = () => window.open(g.customer.phone ? waLink(g.customer.phone, ta.value) : `https://wa.me/?text=${encodeURIComponent(ta.value)}`, '_blank');
+    row.querySelector('.cp').onclick = () => copyText(ta.value, msg);
+    if (cache[key]) showText(cache[key]); else if (auto) todo.push(() => make(false));
+    box.appendChild(row);
+  }
+  for (const f of todo) { if ($('customers').hidden) break; await f(); }
+}
+
+// ---------- the "ask Qwen" box (help, a customer) ----------
+function openAsk({ title, text, placeholder, run }) {
+  $('askTitle').textContent = title; $('askText').textContent = text;
+  const inp = $('askInput'); inp.value = ''; inp.placeholder = placeholder;
+  $('askStatus').replaceChildren(); $('askAnswer').replaceChildren(); $('askGo').disabled = false;
+  $('askMic').hidden = !Speech;
+  $('askBox').hidden = false; setTimeout(() => inp.focus(), 50);
+  $('askMic').onclick = () => listen(inp, $('askMic'), () => {});
+  $('askGo').onclick = async () => {
+    const question = inp.value.trim(); if (!question) return;
+    if (rec && recStop) recStop();
+    // fresh places for this answer: a late answer to an earlier question goes nowhere
+    const out = document.createElement('div'), st = document.createElement('div');
+    $('askAnswer').replaceChildren(out); $('askStatus').replaceChildren(st);
+    $('askGo').disabled = true;
+    try { await run(question, out, st); } finally { if ($('askStatus').firstChild === st) $('askGo').disabled = false; }
+  };
+}
+$('askInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('askGo').click(); } });
+$('askClose').onclick = () => { if (rec && recStop) recStop(); $('askBox').hidden = true; };
+$('askBox').addEventListener('click', (e) => { if (e.target === $('askBox')) $('askClose').click(); });
+
+// ---------- 15: help – ask Qwen how to do anything in the app ----------
+$('helpBtn').setAttribute('aria-label', T('Help', 'עזרה')); $('helpBtn').title = T('Help: ask how to do something', 'עזרה: שאל איך עושים משהו');
+$('helpBtn').onclick = () => openAsk({
+  title: T('Help – ask how to do something', 'עזרה – שאל איך עושים משהו'),
+  text: T('Ask in your own words, for example: "How do I get the pairing code?" Qwen knows every page and button of the app.', 'שאל במילים שלך, למשל: "איך מקבלים את קוד הצימוד?" Qwen מכיר כל דף וכל כפתור באפליקציה.'),
+  placeholder: T('How do I…?', 'איך…?'),
+  run: async (question, out, st) => {
+    if (!(await aiOk())) { st.textContent = T('Qwen is not connected, so it cannot answer. Library & AI → "Install the AI".', 'Qwen לא מחובר ולכן לא יכול לענות. ספרייה ובינה ← "התקן בינה מלאכותית".'); return; }
+    st.textContent = thinking();
+    try { const a = await helpAnswer(question); out.hidden = false; out.textContent = a; st.textContent = ''; }
+    catch (e) { st.textContent = qwenErr(e); }
+  },
+});
+
+// ---------- 13: ask about a customer – everything you did for him, with dates ----------
+$('askCustBtn').onclick = () => openAsk({
+  title: T('Ask about a customer', 'שאל על לקוח'),
+  text: T('For example: "Show me Mr. Cohen\'s stuff". You get everything you did for him: checks, photos, notes and certificates, with dates.', 'למשל: "תראה לי את הדברים של מר כהן". תקבל כל מה שעשית ללקוח: בדיקות, תמונות, הערות ותעודות, עם תאריכים.'),
+  placeholder: T('Which customer?', 'על איזה לקוח?'),
+  run: async (question, out, st) => {
+    const list = await C.customers();
+    if (!list.length) { st.textContent = T('There are no customers yet.', 'עוד אין לקוחות.'); return; }
+    // a name written exactly in the question needs no AI
+    const norm = (t) => String(t).replace(/["'״׳.,]/g, '').trim();
+    const qn = norm(question);
+    let hits = list.filter((c) => c.name && qn.includes(norm(c.name)));
+    if (hits.length !== 1) hits = list.filter((c) => norm(c.name).split(/\s+/).filter((w) => w.length > 1).some((w) => qn.split(/\s+/).includes(w)));
+    let cust = hits.length === 1 ? hits[0] : null;
+    if (!cust) {
+      if (!(await aiOk())) { st.textContent = T('No customer with this name was found (and Qwen is not connected).', 'לא נמצא לקוח בשם הזה (ו־Qwen לא מחובר).'); return; }
+      st.textContent = thinking();
+      try { const i = await whichCustomer(question, list.map((c) => c.name)); cust = i >= 0 ? list[i] : null; } catch (e) { st.textContent = qwenErr(e); return; }
+    }
+    if (!cust) { st.textContent = T('I did not find this customer. Try writing the name as it is in the list.', 'לא מצאתי את הלקוח הזה. נסה לכתוב את השם כמו ברשימה.'); return; }
+    st.textContent = '';
+    await customerFile(cust, out);
+  },
+});
+async function customerFile(c, out) {
+  out.hidden = false; out.innerHTML = '';
+  const h = document.createElement('div'); h.className = 'cust-file';
+  const items = await C.itemsOf(c.uid);
+  h.innerHTML = `<h3></h3><div class="small det"></div><div class="row"><button type="button" class="open">👤 ${T('Open the customer card', 'פתח את כרטיס הלקוח')}</button></div><h4>${T('Items', 'פריטים')}</h4><ul class="its"></ul><h4>${T('What you did, by date', 'מה עשית, לפי תאריך')}</h4><div class="evs small">…</div>`;
+  h.querySelector('h3').textContent = c.name;
+  h.querySelector('.det').textContent = [c.phone && `${T('Phone', 'טלפון')}: ${c.phone}`, c.address && `${T('Address', 'כתובת')}: ${c.address}`, c.notes && `${T('Notes', 'הערות')}: ${c.notes}`, c.created && `${T('Customer since', 'לקוח מאז')} ${dateStr(c.created)}`].filter(Boolean).join(' · ');
+  h.querySelector('.open').onclick = () => { $('askBox').hidden = true; openCustomer(c.uid); };
+  const ul = h.querySelector('.its');
+  for (const it of items) {
+    const li = document.createElement('li'); const due = C.nextDue(it);
+    li.textContent = `${it.name}${it.kind && it.kind !== 'mezuzah' ? ` (${it.kind})` : ''} – ${it.lastCheck ? `${T('last checked', 'נבדק לאחרונה')} ${dateStr(it.lastCheck)}` : T('not checked yet', 'עוד לא נבדק')}${due ? ` · ${T('next', 'הבא')} ${dateStr(due)}` : ''}`;
+    ul.appendChild(li);
+  }
+  if (!items.length) ul.innerHTML = `<li>${T('none', 'אין')}</li>`;
+  out.appendChild(h);
+  // the checks: on this device, and every check the PC keeps
+  const local = (await db.all('scans')).filter((s) => s.customerUid === c.uid);
+  const map = new Map(local.map((s) => [s.uid, { ...s, here: true }]));
+  try {
+    const pc = await (await pcRequest('/api/scans', { timeout: 8000 })).json();
+    for (const s of pc || []) if (s.customerUid === c.uid && !map.has(s.uid)) map.set(s.uid, { ...s, pc: true });
+  } catch { /* the PC is not reachable: only this device */ }
+  const evs = [...map.values()].sort((a, b) => b.date - a.date);
+  const box = h.querySelector('.evs'); box.innerHTML = '';
+  if (!evs.length) box.textContent = T('No checks saved yet.', 'עוד אין בדיקות שמורות.');
+  for (const s of evs) {
+    const v = s.result ? VERDICTS.find((x) => x.id === s.result.verdict) : s.verdict ? VERDICTS.find((x) => x.id === s.verdict) : null;
+    const ev = document.createElement('div'); ev.className = 'cust-ev';
+    ev.innerHTML = '<div class="ph"></div><div class="tx"><b></b><div class="lines"></div><div class="row wrap"></div></div>';
+    ev.querySelector('b').textContent = `${dateTimeStr(s.date)} · ${s.itemName || ''}`;
+    const lines = [];
+    lines.push(`${T('Check', 'בדיקה')}: ${s.stats ? T(`${s.stats.matched}/${s.stats.expected} letters, ${(s.issues || []).length || s.nIssues || 0} places marked`, `${s.stats.matched}/${s.stats.expected} אותיות, ${(s.issues || []).length || s.nIssues || 0} מקומות סומנו`) : ''}`);
+    if (v) lines.push(`📜 ${T('Result / certificate', 'תוצאה / תעודה')}: ${T(v.en, v.he)}${s.result && s.result.notes ? ` – ${s.result.notes}` : ''}`);
+    const ans = (s.issues || []).filter((is) => is.answer);
+    if (ans.length) lines.push(`${T('Your answers', 'התשובות שלך')}: ${ans.map((is) => `${VERDICT_HE[is.answer.verdict] || ''}${is.answer.why ? ` ("${is.answer.why}")` : ''}`).join(' · ')}`);
+    if (s.style && (s.style.chosen || typeof s.style === 'string')) lines.push(`${T('Ktav', 'כתב')}: ${styleName(s.style.chosen || s.style)}${s.style.why ? ` – "${s.style.why}"` : ''}`);
+    if (s.aiSummary) lines.push(`🤖 ${T('Summary sent', 'סיכום ללקוח')}: ${s.aiSummary}`);
+    for (const t of lines) { const d = document.createElement('div'); d.textContent = t; ev.querySelector('.lines').appendChild(d); }
+    const btns = ev.querySelector('.row');
+    if (v) {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = `🖨 ${T('Certificate', 'תעודה')}`;
+      b.onclick = async () => printCertificate(certificateHTML({ business: (s.result && s.result.business) || (await db.get('business')) || {}, customerName: s.customerName || c.name, itemName: s.itemName || '', date: s.date, verdict: v.id, notes: (s.result && s.result.notes) || '', number: s.uid.slice(0, 8).toUpperCase() }));
+      btns.appendChild(b);
+    }
+    box.appendChild(ev);
+    // the photo (from this device, or from the PC)
+    (async () => {
+      let blob = s.photo || null;
+      if (!blob && s.pc) { try { blob = await (await pcRequest(`/api/scans/${s.uid}/photo`, { timeout: 20000 })).blob(); } catch { /* none */ } }
+      if (!blob) return;
+      const img = document.createElement('img'); img.alt = ''; img.src = URL.createObjectURL(blob);
+      img.onclick = () => window.open(img.src, '_blank');
+      ev.querySelector('.ph').appendChild(img);
+    })();
   }
 }
 

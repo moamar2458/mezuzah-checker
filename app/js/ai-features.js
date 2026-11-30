@@ -1,0 +1,136 @@
+// What the local AI (Qwen) does for the sofer, besides making rules from his words (ai-local.js):
+//   explain a marked place, and how serious it looks · answer a question about a place · suggest an unsure letter
+//   · a short summary for the customer · a reminder for WhatsApp · find rules that disagree
+//   · understand which customer the sofer asks about · help with the app.
+// Every question carries the picture it is about (Qwen 3.5 sees pictures). Qwen only helps: the sofer decides.
+import { ask } from './ai-local.js';
+import { LETTERS } from './reference.js';
+import { HELP_GUIDE } from './help-guide.js';
+
+const SOFER = 'אתה עוזר לסופר סת״ם שבודק מזוזות. ענה תמיד בעברית פשוטה וקצרה. אל תחליט אם המזוזה כשרה או פסולה – רק עזור לסופר להסתכל. ' +
+  'בקיצורים כתוב ״ ולא ".';
+const q = (t) => String(t || '').replace(/([א-ת])["“”]([א-ת])/g, '$1״$2').replace(/"/g, '״');
+const rulesText = (rules, max = 12) => (rules || []).slice(-max).map((r, i) => `${i + 1}. ${r.letters && r.letters.length ? `(אות ${r.letters.join(', ')}) ` : ''}${q(r.rule)} [${r.verdict === 'kosher' ? 'כשר' : r.verdict === 'mehudar' ? 'הידור' : r.verdict === 'style' ? 'כתב' : 'פסול'}]`).join('\n');
+
+/** Item 6 + 11: what may be wrong in this place (short), and how serious it looks: 1 light, 2 medium, 3 serious. */
+export async function explainSpot({ image, letter, note, kindHe, rules, base = 2 }) {
+  const r = await ask({
+    system: SOFER, images: [image], max: 90,
+    schema: { type: 'object', properties: { why: { type: 'string' }, level: { type: 'integer', enum: [1, 2, 3] } }, required: ['why', 'level'] },
+    text: `בתמונה: מקום במזוזה שהאפליקציה סימנה לבדיקה (במרכז התמונה${letter ? `, האות ${letter}` : ''}).\n` +
+      `האפליקציה חושדת: ${q(kindHe || '')}${note ? ` – «${q(note)}»` : ''}.\n` +
+      (rules && rules.length ? `כללים שהסופר לימד שמתאימים למקום הזה:\n${rulesText(rules, 4)}\n` : '') +
+      'הסתכל בתמונה. כתוב ב־why משפט אחד קצר (עד 14 מילים) שמתאר מה רואים במקום עצמו – איזה חלק של האות ומה קורה בו, ' +
+      'למשל "הרגל של הה״א קרובה מאוד לגג" או "יש נקודה לבנה בתוך הגג של הבי״ת". אל תחזור על מילות האפליקציה. ' +
+      `level: 3 = עלול לפסול (נגיעה, אות חסרה או שבורה, סדק), 2 = לא ברור, 1 = קל או עניין של יופי (צורת כתב, רווח). בדרך כלל לסוג הזה: ${base}.`,
+  });
+  return { why: String(r.why || '').trim().slice(0, 160), level: [1, 2, 3].includes(r.level) ? r.level : 2 };
+}
+
+/** Item 8: the sofer's own question about a place, answered with his rules. */
+export function askSpot({ image, question, letter, note, rules }) {
+  return ask({
+    system: SOFER, images: [image], max: 160, now: true,
+    text: `בתמונה: מקום במזוזה (במרכז${letter ? `, האות ${letter}` : ''}). האפליקציה כתבה: «${q(note || '')}».\n` +
+      (rules && rules.length ? `הכללים שהסופר לימד (השתמש בהם בתשובה, וציין איזה כלל):\n${rulesText(rules)}\n` : 'לסופר עוד אין כללים.\n') +
+      `השאלה של הסופר: «${q(question)}»\nענה ב־1 עד 3 משפטים קצרים, לפי מה שרואים בתמונה ולפי הכללים. אם לא רואים בבירור – אמור זאת.`,
+  });
+}
+
+/** Item 9: which letter is this? One of the 27 shapes, or 'none' (not a letter / a bad cut). */
+export async function guessLetter({ image }) {
+  const r = await ask({
+    system: 'אתה מזהה אותיות בכתב סת״ם (כתב אשורי) על קלף. ענה רק במבנה שביקשו.', images: [image], max: 20,
+    schema: { type: 'object', properties: { letter: { type: 'string', enum: [...LETTERS, 'none'] } }, required: ['letter'] },
+    text: 'איזו אות עברית רואים בתמונה (אות אחת במרכז)? אם זו לא אות, או שהיא חתוכה כך שאי אפשר לדעת – ענה none. שים לב לאותיות סופיות (ך ם ן ף ץ).',
+  });
+  return LETTERS.includes(r.letter) ? r.letter : 'none';
+}
+
+/** Item 7: a short summary of the check for the customer. */
+export function customerSummary({ customer, item, date, verdict, notes, answers, business, nextDate }) {
+  return ask({
+    system: SOFER, max: 180, now: true,
+    text: 'כתוב הודעה קצרה ומנומסת ללקוח על בדיקת המזוזה שלו (2 עד 4 משפטים), שאפשר להדפיס או לשלוח בוואטסאפ. ' +
+      'אל תמציא דברים שלא כתובים כאן, ואל תכתוב על דברים שאין עליהם מידע. בלי כותרות ובלי סימני עיצוב.\n' +
+      (customer ? `שם הלקוח: ${q(customer)}\n` : '') + (item ? `המזוזה: ${q(item)}\n` : '') + `תאריך הבדיקה: ${date}\n` +
+      (verdict ? `תוצאה שהסופר בחר: ${q(verdict)}\n` : '') + (notes ? `הערות / תיקונים של הסופר: ${q(notes)}\n` : '') +
+      (answers ? `מה הסופר ענה על המקומות שנבדקו: ${q(answers)}\n` : '') + (nextDate ? `הבדיקה הבאה: ${nextDate}\n` : '') +
+      (business ? `בסוף חתום בשם: ${q(business)}\n` : ''),
+  });
+}
+
+/** Item 14: a polite reminder that the mezuzot are due, ready for WhatsApp. */
+export function reminderText({ customer, items, business, now = false }) {
+  return ask({
+    system: SOFER, max: 140, now,
+    text: 'כתוב הודעת וואטסאפ קצרה ומנומסת (2 עד 3 משפטים) ללקוח, שהגיע הזמן לבדוק את המזוזות שלו (מזוזות נבדקות פעמיים בשבע שנים). ' +
+      'הצע לקבוע מועד. בלי כותרות ובלי סימני עיצוב.\n' +
+      `שם הלקוח: ${q(customer)}\nהמזוזות: ${items.map((x) => `${q(x.name)} (נבדקה לאחרונה ${x.last || 'לא ידוע'})`).join(', ')}\n` + (business ? `חתום בשם: ${q(business)}\n` : ''),
+  });
+}
+
+/** Item 10: pairs of rules that say opposite things. rules: [{ id, rule, verdict, letters }] */
+export async function findConflicts(rules, onlyId = null) {
+  const list = rules.filter((r) => r.verdict !== 'style').slice(-60);
+  if (list.length < 2) return [];
+  const r = await ask({
+    system: SOFER, max: 260,
+    schema: { type: 'object', properties: { pairs: { type: 'array', items: { type: 'object', properties: { a: { type: 'integer' }, b: { type: 'integer' }, why: { type: 'string' } }, required: ['a', 'b', 'why'] } } }, required: ['pairs'] },
+    text: 'אלה הכללים שהסופר לימד (מספר, ואחר כך הכלל ומה הוא אומר: כשר / פסול / הידור):\n' +
+      list.map((x, i) => `${i + 1}. ${x.letters && x.letters.length ? `(אות ${x.letters.join(', ')}) ` : ''}${q(x.rule)} [${x.verdict === 'kosher' ? 'כשר' : x.verdict === 'mehudar' ? 'הידור' : 'פסול'}]`).join('\n') +
+      `\nמצא זוגות של כללים שסותרים זה את זה: אותו מצב (אותה אות ואותה בעיה) אבל תשובה אחרת. ${onlyId ? `בדוק רק זוגות שכלל ${list.findIndex((x) => x.id === onlyId) + 1} נמצא בהם. ` : ''}` +
+      'לכל זוג כתוב a ו־b (המספרים) ו־why: משפט קצר למה הם סותרים. אם אין סתירות – pairs ריק. אל תמציא סתירות.',
+  });
+  const out = [];
+  for (const p of r.pairs || []) {
+    const A = list[p.a - 1], B = list[p.b - 1];
+    if (!A || !B || A === B) continue;
+    if (onlyId && A.id !== onlyId && B.id !== onlyId) continue;
+    if (out.some((o) => (o.a === A.id && o.b === B.id) || (o.a === B.id && o.b === A.id))) continue;
+    out.push({ a: A.id, b: B.id, why: String(p.why || '').slice(0, 200) });
+  }
+  return out;
+}
+
+/** Item 13: which customer is the sofer asking about? names: [string]. Returns the index or -1. */
+export async function whichCustomer(question, names) {
+  if (!names.length) return -1;
+  const r = await ask({
+    system: 'אתה מוצא לקוח ברשימה. ענה רק במבנה שביקשו.', max: 20, now: true,
+    schema: { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'] },
+    text: `רשימת הלקוחות:\n${names.slice(0, 400).map((n, i) => `${i + 1}. ${q(n)}`).join('\n')}\n\nהסופר שאל: «${q(question)}»\n` +
+      'על איזה לקוח הוא שואל? ענה n = המספר ברשימה (שים לב לכינויים כמו "מר", "הרב", "משפחת", ולשגיאות כתיב), או 0 אם אין לקוח מתאים.',
+  });
+  const n = Number(r.n) || 0;
+  return n >= 1 && n <= names.length ? n - 1 : -1;
+}
+
+// The guide in parts (a title line, then its lines). Only the parts that fit the question are given to Qwen,
+// so a PC without a graphics card answers in about a minute instead of several.
+const SECTIONS = HELP_GUIDE.split(/\n\s*\n/).map((t) => t.trim()).filter((t) => t && !t.startsWith('מדריך'));
+const stem = (w) => w.replace(/[^\u05d0-\u05eaa-z0-9]/gi, '').replace(/^(וה|שה|וב|ול|ומ|וש|ה|ו|ב|ל|מ|ש|כ)(?=[\u05d0-\u05ea]{3,})/, '');
+const STOP = new Set('איך מה את של על אם זה זו זאת לא כן או גם כל עם יש אני אתה הוא היא מי למה מתי איפה עושים לעשות אפשר רוצה צריך אותו אותה שלי לי הם כמו רק עוד יותר כך'.split(' '));
+const words = (t) => String(t).toLowerCase().split(/[\s,.;:!?()"״׳'\-–←]+/).filter((w) => !STOP.has(w)).map(stem).filter((w) => w.length > 1 && !STOP.has(w));
+/** The parts of the guide that speak about the question (always with the general part). */
+export function helpSections(question, n = 3) {
+  const qw = new Set(words(question));
+  const scored = SECTIONS.map((sec, i) => {
+    const sw = words(sec); const title = words(sec.split('\n')[0]);
+    let sc = 0;
+    for (const w of sw) if (qw.has(w)) sc += 1;
+    for (const w of title) if (qw.has(w)) sc += 4;
+    for (const w of qw) if (w.length > 2 && sec.includes(w)) sc += 0.5; // part of a longer word
+    return { i, sc: sc / Math.sqrt(sw.length + 20) };
+  }).sort((a, b) => b.sc - a.sc);
+  const pick = new Set([0, ...scored.filter((x) => x.sc > 0).slice(0, n).map((x) => x.i)]);
+  return [...pick].sort((a, b) => a - b).map((i) => SECTIONS[i]).join('\n\n');
+}
+/** Item 15: how to do something in the app – answered from the parts of the app's guide that fit the question. */
+export function helpAnswer(question) {
+  return ask({
+    system: `אתה העזרה של אפליקציית "בודק מזוזות". המשתמש הוא סופר שלא מכיר מחשבים. ענה בעברית פשוטה, בצעדים קצרים וממוספרים (עד 5), ` +
+      `ורק לפי המדריך הזה. אם משהו לא כתוב במדריך – אמור שאינך בטוח. כתוב את שמות הכפתורים בדיוק כמו במדריך.\n\n${helpSections(question)}`,
+    text: q(question), max: 180, now: true,
+  });
+}

@@ -10,7 +10,7 @@ const HIDDUR = new Set(['space', 'style', 'retouch']);
 // how uneven the writing may be and still count as even (spread / average); real neat mezuzot measured about half of this
 export const EVEN = { letterGapCV: 0.55, wordGapCV: 0.32, lineHeightCV: 0.06, linePitchCV: 0.06 };
 
-const KIND_WORDS = {
+export const KIND_WORDS = {
   missing: ['missing letter?', 'אות חסרה?'], extra: ['extra mark?', 'סימן עודף?'], touch: ['letters touching?', 'אותיות נוגעות?'],
   bridge: ['touching the next line?', 'נגיעה בשורה הבאה?'], broken: ['broken letter?', 'אות שבורה?'], pieces: ['crack?', 'סדק?'],
   hole: ['crack or missing ink?', 'סדק או חסר דיו?'], thin: ['very thin ink?', 'דיו דק מאוד?'], closed: ['closed letter?', 'אות סגורה?'],

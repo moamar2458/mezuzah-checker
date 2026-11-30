@@ -25,12 +25,13 @@ fi
 say "2/3 מאפשר לאתר של הבודק להתחבר / Letting the checker site connect (OLLAMA_ORIGINS)"
 if command -v systemctl >/dev/null && systemctl list-unit-files ollama.service >/dev/null 2>&1 && [ -n "$(systemctl list-unit-files ollama.service | grep ollama)" ]; then
   sudo mkdir -p /etc/systemd/system/ollama.service.d
-  printf '[Service]\nEnvironment="OLLAMA_ORIGINS=%s"\n' "$ORIGINS" | sudo tee /etc/systemd/system/ollama.service.d/mezuzah-checker.conf >/dev/null
+  # also: less memory (one model, one question at a time, a smaller memory for the model) – for PCs without much memory
+  printf '[Service]\nEnvironment="OLLAMA_ORIGINS=%s"\nEnvironment="OLLAMA_MAX_LOADED_MODELS=1"\nEnvironment="OLLAMA_NUM_PARALLEL=1"\nEnvironment="OLLAMA_FLASH_ATTENTION=1"\nEnvironment="OLLAMA_KV_CACHE_TYPE=q8_0"\n' "$ORIGINS" | sudo tee /etc/systemd/system/ollama.service.d/mezuzah-checker.conf >/dev/null
   sudo systemctl daemon-reload && sudo systemctl enable ollama >/dev/null 2>&1; sudo systemctl restart ollama
 else
   # no system service: start it for this user, with the setting
-  grep -q OLLAMA_ORIGINS ~/.profile 2>/dev/null || echo "export OLLAMA_ORIGINS=\"$ORIGINS\"" >> ~/.profile
-  export OLLAMA_ORIGINS="$ORIGINS"; (nohup ollama serve >/dev/null 2>&1 &)
+  grep -q OLLAMA_ORIGINS ~/.profile 2>/dev/null || printf 'export OLLAMA_ORIGINS="%s" OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_NUM_PARALLEL=1 OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0\n' "$ORIGINS" >> ~/.profile
+  export OLLAMA_ORIGINS="$ORIGINS" OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_NUM_PARALLEL=1 OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0; (nohup ollama serve >/dev/null 2>&1 &)
 fi
 for i in $(seq 30); do curl -s -m 2 http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 1; done
 curl -s -m 2 http://127.0.0.1:11434/api/tags >/dev/null || fail "Ollama לא עלה / Ollama did not start"
