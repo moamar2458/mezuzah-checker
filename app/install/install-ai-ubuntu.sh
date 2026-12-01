@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Mezuzah Checker – installs the local AI (Ollama + Qwen) and the scanner helper on Ubuntu, and lets the app connect to them.
 # Open it once:  bash ~/Downloads/install-ai-ubuntu.sh   (it asks for your computer password once)
-# Only the scanner helper:  bash ~/Downloads/install-ai-ubuntu.sh --scanner
+# Only the PC helper (scanner + Hebrew voice):  bash ~/Downloads/install-ai-ubuntu.sh --scanner
 # Everything stays on this computer. Running it again is safe: it only does what is missing.
 MODEL="qwen3.5:4b"
 ORIGINS="https://moamar2458.github.io"
 SITE="https://moamar2458.github.io/mezuzah-checker/app"
 SCAN_PORT=17345
-ONLY_SCANNER=0; [ "$1" = "--scanner" ] && ONLY_SCANNER=1
+ONLY_SCANNER=0; case "$1" in --scanner|--voice|--helper) ONLY_SCANNER=1;; esac
+VOICE_URL="https://huggingface.co/thewh1teagle/piper-he-noa/resolve/main"
 
 # opened by a double-click without a terminal: open one, so the password can be typed
 if [ ! -t 0 ] && command -v gnome-terminal >/dev/null; then exec gnome-terminal -- bash "$0" "$@"; fi
@@ -21,19 +22,29 @@ if ! command -v curl >/dev/null; then sudo apt-get update && sudo apt-get instal
 
 # ---------- the scanner helper (SANE): the app scans from the Wi-Fi / USB scanner through it ----------
 install_scanner() {
-  say "מתקין את עוזר הסורק / Installing the scanner helper (SANE)"
+  say "מתקין את עוזר המחשב: סורק + קול עברי / Installing the PC helper: scanner (SANE) + Hebrew voice"
   NEED=""
   command -v scanimage >/dev/null || NEED="$NEED sane-utils"
   dpkg -s sane-airscan >/dev/null 2>&1 || NEED="$NEED sane-airscan"
   command -v python3 >/dev/null || NEED="$NEED python3"
+  python3 -c "import ensurepip" >/dev/null 2>&1 || NEED="$NEED python3-venv"
   if [ -n "$NEED" ]; then sudo apt-get update && sudo apt-get install -y $NEED || fail "לא ניתן להתקין את SANE / could not install SANE ($NEED)"; fi
   DIR="$HOME/.local/share/mezuzah-checker"; mkdir -p "$DIR"
   HERE="$(cd "$(dirname "$0")" && pwd)"
   if [ -f "$HERE/scan-helper.py" ]; then cp "$HERE/scan-helper.py" "$DIR/scan-helper.py"
   else curl -fsSL "$SITE/install/scan-helper.py" -o "$DIR/scan-helper.py" || fail "לא ניתן להוריד את עוזר הסורק / could not download the scanner helper"; fi
+  # the clear Hebrew voice for the read-out: Piper (offline, free) with the "noa" voice (CC BY 4.0, thewh1teagle/piper-he-noa)
+  echo "   מתקין קול עברי ברור להקראה / installing the Hebrew voice (Piper, about 80 MB)"
+  [ -x "$DIR/venv/bin/pip" ] || { rm -rf "$DIR/venv"; python3 -m venv "$DIR/venv"; } || fail "לא ניתן ליצור סביבת Python / could not make the Python environment"
+  "$DIR/venv/bin/python" -c "import piper" >/dev/null 2>&1 || "$DIR/venv/bin/pip" install -q --upgrade piper-tts || fail "ההתקנה של Piper נכשלה / Piper install failed"
+  mkdir -p "$DIR/voice"
+  for f in he_IL-noa-medium.onnx he_IL-noa-medium.onnx.json; do
+    if [ ! -s "$DIR/voice/$f" ]; then curl -fL --retry 3 -o "$DIR/voice/$f.part" "$VOICE_URL/$f" && mv -f "$DIR/voice/$f.part" "$DIR/voice/$f"; fi
+    [ -s "$DIR/voice/$f" ] || fail "ההורדה של הקול נכשלה / the voice download failed"
+  done
   mkdir -p ~/.config/systemd/user
   { echo "[Unit]"; echo "Description=Mezuzah Checker scanner helper (SANE)"; echo "After=network-online.target"
-    echo "[Service]"; echo "ExecStart=$(command -v python3) $DIR/scan-helper.py"; echo "Environment=MEZUZAH_SCAN_PORT=$SCAN_PORT"
+    echo "[Service]"; echo "ExecStart=$DIR/venv/bin/python $DIR/scan-helper.py"; echo "Environment=MEZUZAH_SCAN_PORT=$SCAN_PORT"
     echo "Restart=always"; echo "RestartSec=3"; echo "[Install]"; echo "WantedBy=default.target"; } > ~/.config/systemd/user/mezuzah-scan-helper.service
   # starts with the computer, also before you log in (asks for the password only when this is not on yet)
   loginctl show-user "$USER" -p Linger 2>/dev/null | grep -q "=yes" || sudo loginctl enable-linger "$USER" >/dev/null 2>&1
@@ -42,6 +53,12 @@ install_scanner() {
   for i in $(seq 15); do curl -s -m 2 http://127.0.0.1:$SCAN_PORT/status >/dev/null && break; sleep 1; done
   curl -s -m 2 -H "Origin: $ORIGINS" http://127.0.0.1:$SCAN_PORT/status | grep -q '"ok": true' || fail "עוזר הסורק לא עלה / the scanner helper did not start"
   echo "   ✓ the scanner helper runs, and starts by itself when the computer starts"
+  if curl -s -m 2 -H "Origin: $ORIGINS" http://127.0.0.1:$SCAN_PORT/status | grep -q '"voice": true'; then
+    echo "   ✓ הקול העברי מוכן / the Hebrew voice is ready – a test sentence:"
+    T="$DIR/voice/test.wav"
+    curl -s -m 90 -H "Origin: $ORIGINS" -H "Content-Type: application/json" -d '{"text":"שלום. זו בדיקת הקול של בודק המזוזות. מקום שלוש מתוך שתים עשרה: שורה שתיים, האות ה, במילה והיו."}' -o "$T" http://127.0.0.1:$SCAN_PORT/speak
+    (command -v paplay >/dev/null && paplay "$T") || (command -v aplay >/dev/null && aplay -q "$T") || true
+  else echo "   ! the Hebrew voice is not ready (the read-out uses the browser's voice)"; fi
   echo "   מחפש סורקים… / looking for scanners…"
   LIST=$(curl -s -m 60 -H "Origin: $ORIGINS" "http://127.0.0.1:$SCAN_PORT/scanners?fresh=1")
   if echo "$LIST" | grep -q '"id"'; then echo "   ✓ $(echo "$LIST" | grep -o '"name": "[^"]*"' | head -3 | cut -d'"' -f4 | tr '\n' ' ')"

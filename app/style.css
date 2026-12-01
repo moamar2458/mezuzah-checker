@@ -529,3 +529,12 @@ body[data-screen="camera"] .cam-buttons { flex: none; flex-wrap: nowrap; gap: 4p
 .scan-helper-line, .scan-line { display: inline-flex; align-items: center; gap: 6px; }
 .scan-line { background: none; border: 0; padding: 0; min-height: 0; color: inherit; cursor: pointer; font: inherit; font-size: 13px; }
 #scanSetup p { margin: 4px 0; }
+
+/* 1.0.8 – above the report photo: next / previous problem (right) and zoom (left) */
+.report-tools { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 6px; }
+.rt-nav, .rt-zoom { display: flex; align-items: center; gap: 6px; }
+.rt-nav button { min-width: 92px; font-weight: 700; }
+.rt-zoom button { width: 44px; height: 44px; padding: 0; font-size: 24px; font-weight: 700; line-height: 1; }
+#zoomLbl { min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; }
+#probPos { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
+.boxes-row { display: inline-flex; gap: 6px; align-items: center; margin-bottom: 6px; }

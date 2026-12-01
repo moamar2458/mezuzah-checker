@@ -2,7 +2,7 @@
 import * as db from './db.js';
 import { Camera } from './camera.js';
 import { MEZUZAH_TEXT, referenceStats, LETTERS, LETTER_NAMES } from './reference.js';
-import { scanHelperStatus, helperRequest } from './scanhelper.js';
+import { scanHelperStatus, helperRequest, helperSpeech } from './scanhelper.js';
 import { splitBadCuts, addBadCut, removeBadCut, badCutCount, clearBadCuts } from './badcuts.js';
 import { addScanLetters, resolveReview, exportLibrary, saveSpot, getSpots, allSpotRecords } from './library.js';
 import { prepareMemory } from './spots.js';
@@ -591,8 +591,13 @@ $('scanLine').onclick = () => openScanner();
 $('scanClose').onclick = () => { $('scanBox').hidden = true; };
 $('scanFind').onclick = () => findScanners(true);
 $('scanInstall').onclick = () => {
-  const a = document.createElement('a'); a.href = 'install/install-ai-ubuntu.sh'; a.download = 'install-ai-ubuntu.sh'; document.body.appendChild(a); a.click(); a.remove();
-  $('scanInstallHelp').hidden = false;
+  const win = /Windows/i.test(navigator.userAgent);
+  const a = document.createElement('a');
+  a.href = win ? 'install/install-ai-windows.bat' : 'install/install-ai-ubuntu.sh';
+  a.download = win ? 'install-scanner-windows.bat' : 'install-ai-ubuntu.sh'; // on Windows this name installs only the scanner helper
+  document.body.appendChild(a); a.click(); a.remove();
+  const help = $('scanInstallHelp'); help.hidden = false;
+  if (win) help.innerHTML = T('1. Open the file <b>install-scanner-windows.bat</b> from your downloads (double-click). If Windows asks, press "More info" → "Run anyway". 2. Wait until it says "All done". 3. Come back here and press "Check connection again".', '1. פתח את הקובץ <b>install-scanner-windows.bat</b> מההורדות (לחיצה כפולה). אם Windows שואל, לחץ "מידע נוסף" ← "הפעל בכל זאת". 2. חכה עד שכתוב "הכול מוכן". 3. חזור לכאן ולחץ "בדוק חיבור שוב".');
 };
 $('scanRecheck').onclick = () => openScanner();
 $('scanAddrGo').onclick = async () => {
@@ -964,6 +969,7 @@ function fillCatBar() {
 function applyCat() {
   fillCatBar(); drawReport(current);
   for (const [k, li] of [...$('issueList').children].entries()) if (current.issues[k]) li.hidden = !inCat(current.issues[k]);
+  showProblemPos();
 }
 
 function showReport(res, learned) {
@@ -1007,7 +1013,7 @@ function showReport(res, learned) {
   $('showOkN').textContent = nOk;
   showAiReport();
   showStyleBox();
-  explainSpots(res); showLevelBox(); fillIssueList(); fillCatBar();
+  explainSpots(res); showLevelBox(); fillIssueList(); fillCatBar(); showProblemPos();
   voiceStop(); selK = -1; showScribeBox(); showChanges();
   setZoom(1);
   updatePageBar();
@@ -1290,14 +1296,31 @@ function centerOn(fx, fy) {
   wrap.scrollLeft = fx * cv.clientWidth - wrap.clientWidth / 2;
   wrap.scrollTop = fy * cv.clientHeight - wrap.clientHeight / 2;
 }
-function focusIssue(k) {
+// next / previous problem the app found (in the order of the list, only the kinds shown now)
+function stepProblem(d) {
+  if (!current || !current.issues) return;
+  const ids = shownIdx(); if (!ids.length) return;
+  const at = ids.indexOf(selK);
+  const j = at < 0 ? (d > 0 ? 0 : ids.length - 1) : (at + d + ids.length) % ids.length;
+  focusIssue(ids[j], false);
+}
+function showProblemPos() {
+  const ids = current && current.issues ? shownIdx() : [];
+  const at = ids.indexOf(selK);
+  $('probPos').textContent = ids.length ? (at >= 0 ? `${at + 1} / ${ids.length}` : T(`${ids.length} places`, `${ids.length} מקומות`)) : '';
+  $('probPrev').disabled = $('probNext').disabled = !ids.length;
+}
+$('probNext').onclick = () => stepProblem(1);
+$('probPrev').onclick = () => stepProblem(-1);
+function focusIssue(k, scrollPage = true) {
   const is = current.issues[k];
   selK = k; markPos(k);
   drawReport(current, k);
   for (const [i, li] of [...$('issueList').children].entries()) li.classList.toggle('sel', i === k);
   setZoom(Math.max(zoom, 3));
   centerOn(is.x / current.w, is.y / current.h);
-  $('canvasWrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  showProblemPos();
+  if (scrollPage) $('canvasWrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 // ---------- big zoom of one marked place, from the full-resolution photo ----------
@@ -1321,6 +1344,8 @@ function photoMap(res) {
 }
 const spot = { k: -1, marks: true, size: 1 };
 const SPOT_LETTERS = 8.5; // about 3 cm of a usual mezuzah klaf is this many letter heights
+const SPOT_MIN_LETTERS = 0.5; // the deepest zoom: half a letter across the box (about 2 mm of the klaf)
+const SPOT_MIN_SIZE = SPOT_MIN_LETTERS / SPOT_LETTERS;
 function openSpot(k) {
   if (!current || !current.issues[k]) return;
   spot.k = k; spot.dx = spot.dy = 0; selK = k; markPos(k);
@@ -1336,7 +1361,6 @@ function drawSpot() {
     ? `${T('Place', 'מקום')} ${spot.k + 1} · ${at + 1} ${T('of', 'מתוך')} ${ids.length} ${T(cat[2], cat[3])}`
     : `${T('Place', 'מקום')} ${spot.k + 1} ${T('of', 'מתוך')} ${n}`;
   $('spotWhy').textContent = (is.why || is.note || '') + (is.aiWhy ? `\n🤖 ${is.aiWhy}` : '');
-  if (spotQFor !== is) { spotQFor = is; $('spotQ').value = ''; $('spotQA').hidden = true; }
   $('spotWhy').classList.toggle('ok', !!is.okLike && (!is.answer || is.answer.verdict === 'kosher'));
   const okNote = is.okLike ? [...(is.rules || []).filter((r) => r.verdict === 'kosher').map((r) => r.rule), ...((is.prevKind ?? is.taughtKind) === 'good' && (is.prevNote ?? is.taughtNote) ? [is.prevNote ?? is.taughtNote] : [])] : [];
   $('spotOk').hidden = !okNote.length;
@@ -1353,11 +1377,11 @@ function drawSpot() {
   ctx.fillStyle = '#ddd'; ctx.fillRect(0, 0, S, S);
   const px = (is.px ?? is.x) + (spot.dx || 0), py = (is.py ?? is.y) + (spot.dy || 0);
   const lh = res.letterH || (res.quality && res.quality.letterHeightPx) || 40;
-  const side = Math.max(4 * lh, SPOT_LETTERS * lh * spot.size); // report pixels shown across the box
+  const side = Math.max(SPOT_MIN_LETTERS * lh, SPOT_LETTERS * lh * spot.size); // report pixels shown across the box
   const k = S / side; // canvas pixels per report pixel
   const toC = (x, y) => [(x - px) * k + S / 2, (y - py) * k + S / 2];
   paintAround(ctx, S, res, px, py, side);
-  $('spotScale').textContent = T(`≈ ${Math.round(3 * spot.size * 10) / 10} cm of the klaf`, `≈ ${Math.round(3 * spot.size * 10) / 10} ס״מ מהקלף`);
+  { const cm = 3 * spot.size, txt = cm < 1 ? [`${Math.round(cm * 10)} mm`, `${Math.round(cm * 10)} מ״מ`] : [`${Math.round(cm * 10) / 10} cm`, `${Math.round(cm * 10) / 10} ס״מ`]; $('spotScale').textContent = T(`≈ ${txt[0]} of the klaf`, `≈ ${txt[1]} מהקלף`); }
   if (spot.marks) paintSpotMarks(ctx, res.issues, spot.k, toC, k, S);
   spot.k2 = k / S * cv.clientWidth; // screen pixels per report pixel (for dragging)
   cv.classList.add('can-drag');
@@ -1495,17 +1519,17 @@ function stepSpot(dir) {
 }
 $('spotPrev').onclick = () => stepSpot(-1);
 $('spotNext').onclick = () => stepSpot(1);
-$('spotIn').onclick = () => { spot.size = Math.max(0.34, spot.size / 1.5); drawSpot(); };
+$('spotIn').onclick = () => { spot.size = Math.max(SPOT_MIN_SIZE, spot.size / 1.5); drawSpot(); };
 $('spotOut').onclick = () => { spot.size = Math.min(3, spot.size * 1.5); drawSpot(); };
 // the mouse wheel zooms in and out of the big zoom, around the point under the mouse
 $('spotCanvas').addEventListener('wheel', (e) => {
   if (!current || !current.issues[spot.k]) return;
   e.preventDefault();
   const lh = current.letterH || (current.quality && current.quality.letterHeightPx) || 40;
-  const sideOf = (sz) => Math.max(4 * lh, SPOT_LETTERS * lh * sz);
+  const sideOf = (sz) => Math.max(SPOT_MIN_LETTERS * lh, SPOT_LETTERS * lh * sz);
   const old = sideOf(spot.size);
   const step = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY; // lines → pixels
-  spot.size = Math.min(3, Math.max(4 / SPOT_LETTERS, spot.size * Math.exp(step * 0.0015)));
+  spot.size = Math.min(3, Math.max(SPOT_MIN_SIZE, spot.size * Math.exp(step * 0.002)));
   const now = sideOf(spot.size);
   const r = e.currentTarget.getBoundingClientRect();
   const fx = (e.clientX - r.left) / r.width - 0.5, fy = (e.clientY - r.top) / r.height - 0.5;
@@ -2044,26 +2068,6 @@ function applySort() {
   drawReport(current); fillIssueList(); applyCat();
 }
 $('sortSel').onchange = async () => { sortMode = $('sortSel').value; await db.set('sortMode', sortMode); applySort(); };
-
-// ---------- 8: ask Qwen about a place, in your own words ----------
-let spotQFor = null;
-$('spotQ').placeholder = T('e.g. Is this letter touching?', 'למשל: האם האות הזאת נוגעת?');
-$('spotQMic').hidden = !Speech;
-$('spotQMic').onclick = () => listen($('spotQ'), $('spotQMic'), () => {});
-$('spotQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('spotQGo').click(); } e.stopPropagation(); });
-$('spotQGo').onclick = async () => {
-  const question = $('spotQ').value.trim(); if (!question || !current) return;
-  const is = current.issues[spot.k], out = $('spotQA');
-  out.hidden = false; out.textContent = thinking();
-  if (!(await aiOk())) { out.textContent = T('Qwen is not connected (Library & AI → Local AI).', 'Qwen לא מחובר (ספרייה ובינה ← בינה מקומית).'); return; }
-  try {
-    const all = await getRules();
-    const near = rulesFor(all, is);
-    const rules = [...near, ...all.filter((r) => !near.includes(r) && r.verdict !== 'style')].slice(0, 12);
-    const a = await askSpot({ image: spotImage(current, is), question, letter: is.expect || is.label || '', word: is.word, line: is.line, seen: is.seen, note: is.why || is.note, rules });
-    if (current.issues[spot.k] === is) out.textContent = `🤖 ${a}`;
-  } catch (e) { out.textContent = qwenErr(e); }
-};
 
 // ---------- 7: a short summary for the customer ----------
 const VERDICT_HE = { kosher: 'כשר', pasul: 'פסול', mehudar: 'בעיית הידור' };
@@ -2739,11 +2743,30 @@ for (const id of ['spotBright', 'spotContrast']) $(id).addEventListener('keydown
 let voice = null;
 const SpeechOut = typeof window !== 'undefined' && 'speechSynthesis' in window;
 const heVoice = () => (SpeechOut ? speechSynthesis.getVoices().find((v) => /^(he|iw)/i.test(v.lang)) : null);
-function sayText(t) {
-  return new Promise((res) => {
+// the read-out: on the PC the helper's clear Hebrew voice (Piper "noa", offline); otherwise the browser's own voice
+let sayAudio = null, sayJob = 0;
+function sayCancel() {
+  sayJob++;
+  if (sayAudio) { try { sayAudio.pause(); } catch { /* ignore */ } if (sayAudio._end) sayAudio._end(); sayAudio = null; }
+  if (SpeechOut) speechSynthesis.cancel();
+}
+async function sayText(t) {
+  const text = String(t).replace(/[–-]\s*לבדוק/g, '').replace(/[()«»"]/g, ' ').replace(/\s+/g, ' ').trim();
+  sayCancel(); const job = sayJob;
+  const blob = await helperSpeech(text, 1);
+  if (job !== sayJob) return;
+  if (blob) {
+    const url = URL.createObjectURL(blob), a = new Audio(url);
+    await new Promise((res) => {
+      let ended = false; const end = () => { if (!ended) { ended = true; URL.revokeObjectURL(url); if (sayAudio === a) sayAudio = null; res(); } };
+      a._end = end; a.onended = end; a.onerror = end; sayAudio = a;
+      a.play().catch(end);
+    });
+    return;
+  }
+  await new Promise((res) => {
     if (!SpeechOut) { res(); return; }
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(String(t).replace(/[–-]\s*לבדוק/g, '').replace(/[()«»"]/g, ' '));
+    const u = new SpeechSynthesisUtterance(text);
     u.lang = 'he-IL'; const v = heVoice(); if (v) u.voice = v; u.rate = 0.95;
     let ended = false; const end = () => { if (!ended) { ended = true; res(); } };
     u.onend = end; u.onerror = end; setTimeout(end, 30000);
@@ -2764,7 +2787,7 @@ function placeWords(is, k, n) {
 $('voiceBtn').onclick = () => (voice ? voiceStop() : voiceStart());
 async function voiceStart() {
   const ids = shownIdx(); if (!ids.length) return;
-  if (!SpeechOut) { $('voiceSt').textContent = T('This browser cannot speak.', 'הדפדפן הזה לא יכול לדבר.'); return; }
+  if (!SpeechOut && !(await scanHelperStatus()).voice) { $('voiceSt').textContent = T('This browser cannot speak.', 'הדפדפן הזה לא יכול לדבר.'); return; }
   voice = { pos: Math.max(0, ids.indexOf(selK)), rec: null, busy: false };
   $('voiceBtn').classList.add('on'); $('voiceBtn').textContent = T('⏹ Stop reading', '⏹ עצור הקראה');
   let nb = $('voiceNext');
@@ -2827,7 +2850,7 @@ async function voiceHeard(t) {
 }
 function voiceStop() {
   if (!voice) return;
-  voiceListenStop(); if (SpeechOut) speechSynthesis.cancel();
+  voiceListenStop(); sayCancel();
   voice = null;
   $('voiceBtn').classList.remove('on'); $('voiceBtn').textContent = T('🔊 Read aloud', '🔊 הקראה קולית');
   $('voiceSt').textContent = ''; if ($('voiceNext')) $('voiceNext').hidden = true;

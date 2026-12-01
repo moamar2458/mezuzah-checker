@@ -274,10 +274,17 @@
     <div id="summary" class="summary"></div>
     <div id="levelBox" class="level-box" hidden></div>
     <div id="styleBox" class="style-box" hidden></div>
-    <div class="zoom-bar" dir="ltr">
-      <button id="zoomOut">−</button><span id="zoomLbl">100%</span><button id="zoomIn">+</button>
-      <label class="small"><input type="checkbox" id="showBoxes"> show found letters</label>
+    <div class="report-tools">
+      <div class="rt-nav">
+        <button id="probPrev" type="button" title="הבעיה הקודמת" data-he="→ הקודמת">→ Previous</button>
+        <span id="probPos" class="small"></span>
+        <button id="probNext" type="button" title="הבעיה הבאה" data-he="הבאה ←">Next ←</button>
+      </div>
+      <div class="rt-zoom" dir="ltr">
+        <button id="zoomOut" type="button" title="הקטן" aria-label="Zoom out">−</button><span id="zoomLbl">100%</span><button id="zoomIn" type="button" title="הגדל" aria-label="Zoom in">+</button>
+      </div>
     </div>
+    <label class="small boxes-row"><input type="checkbox" id="showBoxes"> <span data-he="הצג את האותיות שנמצאו">show found letters</span></label>
     <label id="showOkRow" class="ok-switch" hidden><input type="checkbox" id="showOk" role="switch" checked> <span data-he="הצג מקומות שכבר כשרים (ירוקים)">Show places that are already kosher (green)</span> <b id="showOkN" class="badge ok"></b></label>
     <div id="canvasWrap" class="canvas-wrap" dir="ltr"><canvas id="reportCanvas"></canvas></div>
     <div id="catBar" class="cat-bar" hidden></div>
@@ -321,11 +328,6 @@
       <div class="spot-row">
         <button id="spotPrev" type="button" data-he="→ המקום הקודם">← Previous place</button>
         <button id="spotNext" type="button" data-he="המקום הבא ←">Next place →</button>
-      </div>
-      <div class="spot-ask">
-        <b data-he="🤖 שאל את Qwen על המקום">🤖 Ask Qwen about this place</b>
-        <div class="row"><input id="spotQ" dir="rtl" maxlength="300"><button id="spotQMic" type="button" class="mic" hidden>🎤</button><button id="spotQGo" type="button" class="primary" data-he="שאל">Ask</button></div>
-        <div id="spotQA" class="ai-answer" hidden></div>
       </div>
       <button id="spotClose2" class="big" type="button" data-he="סגור וחזור לדוח">Close and back to the report</button>
     </div>
@@ -523,7 +525,7 @@
     <div id="scanHelperLine" class="small scan-helper-line"></div>
     <div id="scanSetup" class="note warn" hidden>
       <p class="small" data-he="אתר לא יכול לדבר עם סורק בעצמו. תוכנה קטנה במחשב (עוזר הסורק, עם SANE) עושה את זה בשביל האפליקציה – כמו Qwen. מתקינים אותה פעם אחת, והיא עולה לבד עם המחשב.">A website cannot talk to a scanner by itself. A small program on this PC (the scanner helper, with SANE) does it for the app – like Qwen. Install it once; it starts by itself with the computer.</p>
-      <div class="row wrap"><button id="scanInstall" class="primary" type="button" data-he="⬇ התקן את עוזר הסורק (Ubuntu)">⬇ Install the scanner helper (Ubuntu)</button><button id="scanRecheck" type="button" data-he="בדוק חיבור שוב">Check connection again</button></div>
+      <div class="row wrap"><button id="scanInstall" class="primary" type="button" data-he="⬇ התקן את עוזר הסורק">⬇ Install the scanner helper</button><button id="scanRecheck" type="button" data-he="בדוק חיבור שוב">Check connection again</button></div>
       <p id="scanInstallHelp" class="small" hidden data-he="1. פתח את הטרמינל (Ctrl+Alt+T), הדבק את זה ולחץ Enter: &lt;code dir=&quot;ltr&quot;&gt;bash ~/Downloads/install-ai-ubuntu.sh --scanner&lt;/code&gt; (הוא שואל פעם אחת את הסיסמה של המחשב). 2. חכה עד שכתוב &quot;הכול מוכן&quot;. 3. חזור לכאן ולחץ &quot;בדוק חיבור שוב&quot;.">1. Open the Terminal (Ctrl+Alt+T), paste this and press Enter: <code dir="ltr">bash ~/Downloads/install-ai-ubuntu.sh --scanner</code> (it asks for your computer password once). 2. Wait until it says "All done". 3. Come back here and press "Check connection again".</p>
     </div>
     <p class="small" data-he="הנח את הקלף ישר על זכוכית הסורק, וכסה אותו בעדינות במכסה. האפליקציה חותכת לבד את השטח הלבן מסביב, ואז ממשיכה לבדיקה.">Lay the klaf flat on the scanner glass and close the lid gently. The app cuts away the white area around it by itself, then goes on to the check.</p>

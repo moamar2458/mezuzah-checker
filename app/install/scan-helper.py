@@ -1,23 +1,63 @@
 #!/usr/bin/env python3
-# Mezuzah Checker – scanner helper (Ubuntu).
+# Mezuzah Checker – PC helper (Ubuntu): the scanner, and a clear Hebrew voice for the read-out.
 # A web page cannot talk to a scanner, so this small program does it for the app, the same way the app talks to
 # Ollama: it runs on this computer only (127.0.0.1), and only the checker site may use it.
 # It uses SANE (the "scanimage" program), which knows Wi-Fi scanners (sane-airscan / HP) and USB scanners.
 #   GET  /status            -> {"ok": true, "sane": true, ...}
 #   GET  /scanners[?fresh=1] -> {"ok": true, "list": [{"id", "name"}]}
 #   POST /scan {"device", "dpi"} -> the page as a PNG picture (grey)
+#   POST /speak {"text", "rate"}  -> Hebrew speech as a WAV sound (Piper, the "noa" voice – offline, free, CC BY 4.0)
 # Started with the computer by the installer (a systemd user service). Nothing goes to the internet.
 import json, os, re, shutil, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSION = '1.0'
+VERSION = '1.1'
 PORT = int(os.environ.get('MEZUZAH_SCAN_PORT', '17345'))
 ALLOWED = {'https://moamar2458.github.io'}
 LOCAL = re.compile(r'^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$')
 DPIS = [150, 200, 300, 400, 600, 1200]
 
 scan_lock = threading.Lock()
+speak_lock = threading.Lock()
+DATA = os.path.dirname(os.path.abspath(__file__))
+VOICE_MODEL = os.environ.get('MEZUZAH_VOICE', os.path.join(DATA, 'voice', 'he_IL-noa-medium.onnx'))
+_voice = {'obj': None, 'err': None}
+
+
+def voice_ready():
+    if not os.path.exists(VOICE_MODEL):
+        return False
+    try:
+        import piper  # noqa: F401  (installed by the installer, in this helper's own Python)
+        return True
+    except Exception:
+        return False
+
+
+def load_voice():
+    if _voice['obj'] is None:
+        from piper import PiperVoice
+        _voice['obj'] = PiperVoice.load(VOICE_MODEL)
+    return _voice['obj']
+
+
+def speak(text, rate=1.0):
+    import io, wave
+    v = load_voice()
+    cfg = None
+    try:
+        from piper import SynthesisConfig
+        cfg = SynthesisConfig(length_scale=max(0.6, min(1.6, 1.0 / max(0.5, min(2.0, rate)))))
+    except Exception:
+        pass
+    buf = io.BytesIO()
+    with wave.open(buf, 'wb') as wf:
+        if cfg is not None:
+            v.synthesize_wav(text, wf, syn_config=cfg)
+        else:
+            v.synthesize_wav(text, wf)
+    return buf.getvalue()
 cache = {'at': 0, 'list': []}
 
 
@@ -120,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(403, {'ok': False, 'error': 'not allowed'})
         u = urlparse(self.path)
         if u.path == '/status':
-            return self.json(200, {'ok': True, 'app': 'mezuzah-scan-helper', 'version': VERSION, 'sane': has_sane(), 'busy': scan_lock.locked()})
+            return self.json(200, {'ok': True, 'app': 'mezuzah-scan-helper', 'version': VERSION, 'sane': has_sane(), 'busy': scan_lock.locked(), 'voice': voice_ready()})
         if u.path == '/scanners':
             return self.json(200, {'ok': True, 'sane': has_sane(), 'list': list_scanners('fresh' in parse_qs(u.query))})
         self.json(404, {'ok': False, 'error': 'not found'})
@@ -128,7 +168,28 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.origin_ok():
             return self.json(403, {'ok': False, 'error': 'not allowed'})
-        if urlparse(self.path).path != '/scan':
+        path = urlparse(self.path).path
+        if path == '/speak':
+            try:
+                n = min(int(self.headers.get('Content-Length') or 0), 20000)
+                body = json.loads(self.rfile.read(n) or b'{}')
+                text = str(body.get('text') or '').strip()[:2000]
+                rate = float(body.get('rate') or 1.0)
+            except Exception:
+                return self.json(400, {'ok': False, 'error': 'bad request'})
+            if not text:
+                return self.json(400, {'ok': False, 'error': 'no text'})
+            if not voice_ready():
+                return self.json(503, {'ok': False, 'error': 'The Hebrew voice is not installed – run the installer again'})
+            with speak_lock:
+                try:
+                    wav = speak(text, rate)
+                except Exception as e:
+                    return self.json(500, {'ok': False, 'error': str(e)})
+            self.head(200, 'audio/wav', len(wav))
+            self.wfile.write(wav)
+            return
+        if path != '/scan':
             return self.json(404, {'ok': False, 'error': 'not found'})
         try:
             n = min(int(self.headers.get('Content-Length') or 0), 10000)
@@ -157,5 +218,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     srv = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
-    print(f'Mezuzah scanner helper on http://127.0.0.1:{PORT} (SANE: {"yes" if has_sane() else "no – install sane-utils"})', flush=True)
+    print(f'Mezuzah PC helper on http://127.0.0.1:{PORT} (SANE: {"yes" if has_sane() else "no – install sane-utils"}, Hebrew voice: {"yes" if voice_ready() else "no"})', flush=True)
+    if voice_ready():  # load the voice now, so the first sentence is not slow
+        threading.Thread(target=lambda: (load_voice(), None), daemon=True).start()
     srv.serve_forever()

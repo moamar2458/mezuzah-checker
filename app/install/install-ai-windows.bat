@@ -1,10 +1,42 @@
 @echo off
 chcp 65001 >nul
 title Mezuzah Checker - local AI
-rem Mezuzah Checker: installs the local AI (Ollama + Qwen) on Windows and lets the app connect to it.
+rem Mezuzah Checker: installs the scanner helper and the local AI (Ollama + Qwen) on Windows, and lets the app connect to them.
 rem Double-click once. Running it again is safe: it only does what is missing. Everything stays on this computer.
+rem Only the scanner helper: run it with the word scanner (install-ai-windows.bat scanner), or name the file install-scanner-windows.bat.
 set MODEL=qwen3.5:4b
 set ORIGINS=https://moamar2458.github.io
+set SITE=https://moamar2458.github.io/mezuzah-checker/app
+set HERE=%~dp0
+set ONLY=
+if /i "%~1"=="scanner" set ONLY=1
+echo %~n0 | find /i "scanner" >nul && set ONLY=1
+echo.
+echo == The scanner helper / עוזר הסורק
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$ErrorActionPreference='Stop';" ^
+  "$dir = Join-Path $env:LOCALAPPDATA 'MezuzahChecker'; New-Item -ItemType Directory -Force -Path $dir | Out-Null;" ^
+  "$ps1 = Join-Path $dir 'scan-helper.ps1'; $local = Join-Path $env:HERE 'scan-helper.ps1';" ^
+  "if (Test-Path $local) { Copy-Item $local $ps1 -Force } else { Invoke-WebRequest ($env:SITE + '/install/scan-helper.ps1') -OutFile $ps1 -UseBasicParsing };" ^
+  "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*scan-helper.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue };" ^
+  "$vbs = Join-Path ([Environment]::GetFolderPath('Startup')) 'Mezuzah scanner helper.vbs';" ^
+  "$q = [char]34; Set-Content -Path $vbs -Encoding ASCII -Value ('CreateObject(' + $q + 'WScript.Shell' + $q + ').Run ' + $q + 'powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ' + $q + $q + $ps1 + $q + $q + $q + ', 0, False');" ^
+  "Write-Host '   the scanner helper starts by itself with the computer (Startup folder)';" ^
+  "Start-Process wscript.exe -ArgumentList ($q + $vbs + $q);" ^
+  "$ok=$false; for ($i=0; $i -lt 20; $i++) { try { Invoke-WebRequest 'http://127.0.0.1:17345/status' -Headers @{ Origin = $env:ORIGINS } -UseBasicParsing -TimeoutSec 2 | Out-Null; $ok=$true; break } catch { Start-Sleep 1 } };" ^
+  "if (-not $ok) { throw 'The scanner helper did not start' }; Write-Host '   OK: the scanner helper runs';" ^
+  "try { $l = (Invoke-WebRequest 'http://127.0.0.1:17345/scanners?fresh=1' -Headers @{ Origin = $env:ORIGINS } -UseBasicParsing -TimeoutSec 60).Content | ConvertFrom-Json; if ($l.list.Count) { $l.list | ForEach-Object { Write-Host ('   scanner: ' + $_.name) } } else { Write-Host '   ! no scanner found now - check it is on and on the same Wi-Fi (you can look again in the app)' } } catch { }"
+if errorlevel 1 (
+  echo.
+  echo !! The scanner helper could not be set up - see the message above. / עוזר הסורק לא הותקן - ראה את ההודעה למעלה.
+)
+if "%ONLY%"=="1" (
+  echo.
+  echo == All done! The checker shows "scanner connected". / הכול מוכן! בבודק יופיע "סורק מחובר".
+  echo.
+  pause
+  exit /b
+)
 echo.
 echo == Installing the local AI for the mezuzah checker / מתקין בינה מלאכותית מקומית
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^

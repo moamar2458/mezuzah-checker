@@ -15,8 +15,8 @@ export async function scanHelperStatus(fresh = false) {
   try {
     const r = await fetch(SCAN_URL + '/status', { signal: t.signal, cache: 'no-store' });
     const j = await r.json();
-    last = { at: Date.now(), ok: !!(j && j.ok && j.app === 'mezuzah-scan-helper'), sane: !!(j && j.sane) };
-  } catch { last = { at: Date.now(), ok: false, sane: false }; }
+    last = { at: Date.now(), ok: !!(j && j.ok && j.app === 'mezuzah-scan-helper'), sane: !!(j && j.sane), voice: !!(j && j.voice) };
+  } catch { last = { at: Date.now(), ok: false, sane: false, voice: false }; }
   finally { t.done(); }
   return last;
 }
@@ -37,4 +37,14 @@ export async function helperRequest(path, opts = {}) {
     if (e instanceof TypeError) { last = null; throw new Error(T('The scanner helper is not running on this computer', 'עוזר הסורק לא פועל במחשב הזה')); }
     throw e;
   } finally { t.done(); }
+}
+
+/** Hebrew speech from the helper (the Piper "noa" voice) as a playable sound, or null when it is not there. */
+export async function helperSpeech(text, rate = 1) {
+  const st = await scanHelperStatus();
+  if (!st.ok || !st.voice) return null;
+  try {
+    const r = await helperRequest('/speak', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, rate }), timeout: 60000 });
+    return await r.blob();
+  } catch { return null; }
 }
