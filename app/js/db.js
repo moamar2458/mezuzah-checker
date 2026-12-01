@@ -11,7 +11,7 @@ let dbp = null;
 function open() {
   if (dbp) return dbp;
   dbp = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 3);
+    const req = indexedDB.open(DB_NAME, 4);
     req.onupgradeneeded = (e) => {
       const db = req.result;
       if (e.oldVersion < 1) {
@@ -29,6 +29,8 @@ function open() {
         const it = db.createObjectStore('items', { keyPath: 'uid' });
         it.createIndex('customer', 'customerUid');
       }
+      // version 4: the recycle bin – everything the sofer deletes, kept for a while
+      if (e.oldVersion < 4) db.createObjectStore('trash', { keyPath: 'id', autoIncrement: true });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);

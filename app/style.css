@@ -551,3 +551,41 @@ canvas.pz-drag, img.pz-drag { cursor: grabbing; user-select: none; }
 .kind-src .big, .kind-src .file-btn { width: 100%; margin: 0; text-align: center; }
 .kind-src[hidden] { display: none; }
 .who-skip, .kind-src .big, .kind-src .file-btn { text-align: center; justify-content: center; }
+/* 1.0.12: unfinished checks – one small closed line each, or all folded into one line */
+.resume-wrap { margin: 6px 0; }
+.resume-fold { display: flex; justify-content: flex-start; align-items: center; gap: 6px; margin: 0 0 4px; cursor: pointer; }
+.resume { padding: 6px 10px; }
+.resume .resume-head { display: block; margin: 2px 0 4px; }
+.resume details { border-top: 1px solid var(--line); }
+.resume details:first-of-type { border-top: 0; }
+.resume summary { cursor: pointer; padding: 6px 0; list-style-position: inside; }
+.resume .resume-one .row { margin: 4px 0 8px; }
+.resume-all > .resume-one { margin-inline-start: 12px; }
+/* 1.0.12: two bars on top of the report – result & certificate, and the customer */
+.report-bars { display: flex; gap: 10px; width: 100%; margin: 6px 0 10px; }
+.report-bars > .big { flex: 1 1 0; min-width: 0; margin: 0; padding: 12px 10px; font-size: 17px; line-height: 1.25; white-space: normal; overflow-wrap: anywhere; }
+.report-bars > .big[hidden] { display: none; }
+.cust-bar.add { border-style: dashed; }
+/* 1.0.12: "ראשי" at the top middle of every page */
+header { position: sticky; }
+.home-top-btn { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); height: 36px; padding: 0 14px; border: 1.5px solid var(--edge); border-radius: 18px; background: var(--card, transparent); color: inherit; font-weight: 700; font-size: 15px; white-space: nowrap; z-index: 1; }
+@media (max-width: 520px) {
+  /* a phone: the title gets its own line under the buttons, so nothing covers it */
+  header { flex-wrap: wrap; row-gap: 4px; }
+  header h1 { order: 5; flex-basis: 100%; font-size: 20px; }
+  .home-top-btn { top: max(10px, env(safe-area-inset-top)); transform: translateX(-50%); height: 40px; }
+}
+/* 1.0.12: the door / room list */
+.room-pick { position: relative; margin: 6px 0; }
+.room-pick input { width: 100%; }
+.room-list { position: absolute; inset-inline: 0; top: 100%; z-index: 6; margin: 2px 0 0; padding: 4px 0; list-style: none; background: var(--card, #fff); border: 1.5px solid var(--edge); border-radius: 6px; max-height: 50vh; overflow: auto; box-shadow: 0 4px 12px rgba(0,0,0,.18); }
+.room-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; cursor: pointer; }
+.room-list li:hover, .room-list li:focus { background: rgba(0,0,0,.06); outline: none; }
+.room-list li.on { font-weight: 700; }
+.room-list .room-add { font-weight: 700; border-bottom: 1px solid var(--line); }
+.room-list .room-x { background: none; border: 0; padding: 2px 8px; min-height: 0; width: auto; color: var(--sub); font-size: 15px; }
+/* 1.0.12: recycle bin */
+.trash-list { list-style: none; padding: 0; margin: 8px 0; }
+.trash-list li { border: 1px solid var(--line); border-radius: 6px; padding: 10px; margin: 0 0 8px; background: var(--card, transparent); }
+.trash-list .row { margin-top: 6px; }
+.hist-del { float: inline-end; background: none; border: 0; min-height: 0; width: auto; padding: 0 6px; font-size: 16px; }

@@ -15,6 +15,7 @@
 <header>
   <button id="backBtn" class="icon-btn" hidden aria-label="Back">‹</button>
   <h1 id="title">Mezuzah Checker</h1>
+  <button id="homeTop" class="home-top-btn" type="button" data-he="⌂ ראשי">⌂ Home</button>
   <button id="undoBtn" class="hdr-btn" type="button" hidden data-he="↶" title="ביטול (Ctrl+Z)" aria-label="Undo">↶</button>
   <button id="redoBtn" class="hdr-btn" type="button" hidden data-he="↷" title="חזרה על הפעולה (Ctrl+Y)" aria-label="Redo">↷</button>
   <button id="helpBtn" class="help-btn" type="button" aria-label="Help" title="Help" data-he="?">?</button>
@@ -36,7 +37,10 @@
     </div>
     <div id="refWarn" class="note warn" hidden><span data-he="נא לאשר את נוסח המזוזה לפני הבדיקה הראשונה.">Please confirm the reference text before the first check.</span> <button class="link" data-go="reference" data-he="לפתיחת הנוסח">Open reference text</button></div>
     <div id="dueBanner" class="note warn" hidden></div>
-    <div id="resumeBox" class="note warn resume" hidden></div>
+    <div id="resumeWrap" class="resume-wrap" hidden>
+      <label class="resume-fold small"><input type="checkbox" id="resumeFold"> <span data-he="לקפל לשורה אחת">Fold into one line</span></label>
+      <div id="resumeBox" class="note warn resume"></div>
+    </div>
     <div id="jobBanner" class="note warn" hidden></div>
     <div id="backupNote" class="note warn" hidden></div>
     <button class="hero" id="checkBtn" type="button"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3v12H4z"/><circle cx="12" cy="13" r="4"/></svg><span><b>בדיקת מזוזה</b><small>צילום, סריקה או קובץ</small></span></button>
@@ -75,7 +79,10 @@
     </div>
     <div id="roomBox" class="room-box" hidden>
       <b data-he="מאיזו דלת / חדר?">Which door / room?</b>
-      <div id="roomChips" class="chips"></div>
+      <div class="room-pick">
+        <input id="roomInput" autocomplete="off" placeholder="Tap to choose, or type a room for this check">
+        <ul id="roomList" class="room-list" hidden></ul>
+      </div>
       <input id="roomMark" placeholder="סימן זיהוי (לא חובה), למשל: בית מזוזה כסוף" autocomplete="off">
     </div>
     <button id="whoGo" class="big primary" hidden data-he="📷 צלם">📷 Take the photo</button>
@@ -95,6 +102,13 @@
       <button class="tile" id="spotFixBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5M11 8v6M8 11h6"/></svg><span class="t-title" data-he="בדיקה נקודתית">Spot check</span><span class="t-sub" data-he="לפני ואחרי תיקון">Before and after a fix</span></button>
       <button class="tile" id="lightBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg><span class="t-title" data-he="בדיקה מול האור">Light-through check</span><span class="t-sub" data-he="חורים וסדקים">Holes and cracks</span></button>
     </div>
+  </section>
+
+  <!-- RECYCLE BIN -->
+  <section id="trash" class="screen" hidden>
+    <p id="trashInfo" class="small"></p>
+    <ul id="trashList" class="trash-list"></ul>
+    <div class="row"><button id="trashEmpty" class="danger" type="button" data-he="רוקן את הפח (מחיקה לצמיתות)">Empty the bin (delete forever)</button></div>
   </section>
 
   <!-- CUSTOMERS -->
@@ -280,7 +294,10 @@
   <section id="report" class="screen" hidden>
     <div id="forLine" class="for-line"></div>
     <button id="cmpBtn" class="big" hidden></button>
-    <button id="certBtn" class="big">📜 Result &amp; certificate</button>
+    <div class="report-bars">
+      <button id="certBtn" class="big" type="button">📜 Result &amp; certificate</button>
+      <button id="custBar" class="big cust-bar" type="button"></button>
+    </div>
     <div id="qualityBox"></div>
     <div id="aiChanges" class="ai-changes" hidden></div>
     <div id="scribeBox" class="scribe-box"></div>
@@ -514,6 +531,17 @@
       <button id="clearLib" class="danger">Delete all library letters</button>
       <button id="clearReview" class="danger">Delete all unsure letters</button>
     </details>
+    <h3 data-he="🤖 Qwen במחשב הזה">🤖 Qwen on this computer</h3>
+    <div id="qwenSize" class="small"></div>
+    <div class="row wrap"><button id="qwenPull" type="button" hidden></button><button id="qwenRecheck" type="button" data-he="בדוק את המחשב שוב">Check the computer again</button></div>
+    <h3 data-he="🗑 פח אשפה">🗑 Recycle bin</h3>
+    <p class="small" data-he="כל מה שמוחקים (בדיקות ותמונות, לקוחות, מזוזות, אותיות, כללים…) נשמר קודם בפח, ואפשר להחזיר אותו.">Everything you delete (checks and photos, customers, mezuzot, letters, rules…) waits in the bin first, and can be brought back.</p>
+    <label class="field"><span data-he="לשמור דברים שנמחקו במשך">Keep deleted things for</span>
+      <select id="trashDays">
+        <option value="7" data-he="שבוע">a week</option><option value="14" data-he="שבועיים">two weeks</option><option value="30" data-he="חודש">a month</option>
+        <option value="60" data-he="חודשיים">two months</option><option value="90" data-he="3 חודשים">3 months</option><option value="180" data-he="חצי שנה">half a year</option><option value="365" data-he="שנה">a year</option>
+      </select></label>
+    <div class="row"><button data-go="trash" type="button" id="trashGo" data-he="🗑 פתח את פח האשפה">🗑 Open the recycle bin</button></div>
     <h3 data-he="התחלה מחדש">Start again</h3>
     <p class="small" data-he="מוחק את <b>כל</b> מה שנשמר במכשיר הזה: ספריית האותיות, האותיות שהאפליקציה למדה, הכללים של Qwen, הבדיקות, הלקוחות, ההגדרות והחיבור למחשב – והאפליקציה מתחילה מאפס. אי אפשר לבטל.">Erases <b>everything</b> saved on this device: the letter library, the learned letters, Qwen's rules, the checks, the customers, the settings and the PC pairing – and the app starts from zero. This cannot be undone.</p>
     <div class="row"><button id="resetAll" class="danger" type="button" data-he="🗑 איפוס – למחוק הכול ולהתחיל מאפס">🗑 Reset – erase everything and start from zero</button></div>

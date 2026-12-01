@@ -7,7 +7,7 @@
 #   POST /scan {"device", "dpi"} -> the page as a PNG picture (grey)
 # Started with the computer by the installer (a hidden window from the Startup folder). Nothing goes to the internet.
 $ErrorActionPreference = 'Stop'
-$Version = '1.1-win'
+$Version = '1.2-win'
 $Port = 17345
 $Allowed = @('https://moamar2458.github.io')
 $LocalRe = '^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$'
@@ -28,6 +28,26 @@ function Get-Scanners([bool]$fresh) {
   } catch { }
   $script:cache = @{ at = Get-Date; list = $list }
   return ,$list
+}
+
+# how strong this computer is (for choosing the Qwen size)
+function Get-Hardware {
+  $ram = 0; try { $ram = [int64](Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory } catch { }
+  $gpus = @()
+  $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+  if ($smi) {
+    try { foreach ($l in (& nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits)) { $p = $l -split ','; $gpus += @{ name = $p[0].Trim(); vram = [int64]([double]$p[1].Trim()) * 1MB } } } catch { }
+  }
+  if (-not $gpus.Count) {
+    # the real size of the graphics memory (Win32_VideoController stops at 4 GB)
+    try {
+      foreach ($k in Get-ChildItem 'HKLM:\SYSTEM\ControlSet001\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' -ErrorAction SilentlyContinue) {
+        $v = (Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue).'HardwareInformation.qwMemorySize'
+        if ($v -and [int64]$v -gt 512MB) { $gpus += @{ name = [string](Get-ItemProperty $k.PSPath).DriverDesc; vram = [int64]$v } }
+      }
+    } catch { }
+  }
+  return @{ ok = $true; ram = $ram; cpus = [Environment]::ProcessorCount; gpus = @($gpus) }
 }
 
 function Set-WiaProp($item, [int]$id, $value) {
@@ -98,6 +118,7 @@ function Handle-Client($client) {
   if ($method -eq 'GET' -and $path -eq '/status') {
     Send-Json $stream 200 @{ ok = $true; app = 'mezuzah-scan-helper'; version = $Version; sane = $true; busy = $false; voice = $false } $origin; return
   }
+  if ($method -eq 'GET' -and $path -eq '/hw') { Send-Json $stream 200 (Get-Hardware) $origin; return }
   if ($method -eq 'GET' -and $path -eq '/scanners') {
     $list = Get-Scanners ($query -match 'fresh')
     Send-Json $stream 200 @{ ok = $true; sane = $true; list = @($list) } $origin; return

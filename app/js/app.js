@@ -1,6 +1,7 @@
 // Main screen logic of the phone app.
 import * as db from './db.js';
 import './panzoom.js';
+import { toTrash, trashList, forget as trashForget, emptyTrash, purgeTrash, trashDays, setTrashDays } from './trash.js';
 import { Camera } from './camera.js';
 import { MEZUZAH_TEXT, referenceStats, LETTERS, LETTER_NAMES } from './reference.js';
 import { scanHelperStatus, helperRequest, helperSpeech } from './scanhelper.js';
@@ -39,7 +40,7 @@ import { letterInfo, shapeAlike, usualLetterH } from './spotfix.js';
 import { warpQuad } from './klaf.js';
 import { similarity } from './fraud.js';
 import { partProblem, fixLooksGood, whatChanged, sameHand, teachStudent } from './ai-features.js';
-import { updateRule, forgetKey, mergeRules } from './ai-local.js';
+import { updateRule, forgetKey, mergeRules, QWEN_SIZES, computerHw, pullModel } from './ai-local.js';
 import { plainDate, hebDate } from './i18n.js';
 translatePage(HE_APP);
 watchFinals();
@@ -53,7 +54,7 @@ const TITLES = {
   learned: T('Learned', 'נלמד'), retake: T('Take the photo again', 'צלם שוב'), review: T('Review unsure letters', 'אותיות לבדיקה'), library: T('Library & AI', 'ספרייה ובינה'), reference: T('Reference text', 'נוסח המזוזה'), history: T('History', 'היסטוריה'),
   who: T('Who is this check for?', 'עבור מי הבדיקה?'), customers: T('Customers & reminders', 'לקוחות ותזכורות'), customer: T('Customer', 'לקוח'), compare: T('Before / after', 'לפני / אחרי'), cert: T('Result & certificate', 'תוצאה ותעודה'),
   frame: T('Check the frame', 'בדיקת המסגרת'), spotfix: T('Spot check after a fix', 'בדיקת מזוזה נקודתית'), light: T('Light-through check', 'בדיקה מול האור'),
-  kind: T('Which check?', 'איזו בדיקה?'),
+  kind: T('Which check?', 'איזו בדיקה?'), trash: T('Recycle bin', 'פח אשפה'),
   rules: T('Rules Qwen learned', 'הכללים ש־Qwen למד'), settings: T('Settings', 'הגדרות'), parts: T('Photograph in parts', 'צילום בחלקים'), student: T('Student learning', 'לימוד לתלמיד'), stats: T('Statistics', 'סטטיסטיקה'), jobs: T('Jobs', 'עבודות'),
 };
 
@@ -77,10 +78,16 @@ function show(id, push = true) {
   document.body.dataset.screen = id;
   $('backBtn').hidden = id === 'home';
   window.scrollTo(0, 0);
-  const enter = { home: refreshHome, review: openReview, library: openLibrary, reference: openReference, history: openHistory, customers: openCustomers, who: openWho, kind: openKind, rules: openRules, student: openStudent, stats: openStats, jobs: openJobs, spotfix: openSpotFix, light: openLight, settings: openLibrary }[id];
+  const enter = { home: refreshHome, review: openReview, library: openLibrary, reference: openReference, history: openHistory, customers: openCustomers, who: openWho, kind: openKind, trash: openTrash, rules: openRules, student: openStudent, stats: openStats, jobs: openJobs, spotfix: openSpotFix, light: openLight, settings: () => { openLibrary(); showQwenSize(); } }[id];
   if (enter) enter();
 }
 $('backBtn').onclick = () => show(stack.pop() || 'home', false);
+// "ראשי": from any page straight to the main page (closes any open box on the way)
+$('homeTop').onclick = () => {
+  for (const b of document.querySelectorAll('.zoom-box:not([hidden]), .klaf-box:not([hidden])')) b.hidden = true;
+  document.body.classList.remove('no-scroll');
+  stack.length = 0; show('home', false);
+};
 $('appVer').textContent = `${T('Version', 'גרסה')} ${self.APP_VERSION || ''}`;
 { const f = document.createElement('span'); f.className = 'foot-btns';
   const h = document.createElement('button'); h.type = 'button'; h.textContent = '?'; h.setAttribute('aria-label', T('Help', 'עזרה')); h.onclick = () => $('helpBtn').click();
@@ -278,7 +285,7 @@ async function openCustomer(cuid) {
     card.querySelector('.go').onclick = () => { state.target = { customer: curCust, item: it }; startCapture('check', true); };
     card.querySelector('.cal').disabled = !due;
     card.querySelector('.cal').onclick = () => downloadCalendar([{ item: it, customer: curCust, due }], `mezuzah-${curCust.name}-${it.name}`);
-    card.querySelector('.del').onclick = async () => { if (!confirm(T(`Remove "${it.name}"?`, `להסיר את "${it.name}"?`))) return; const r = await C.saveItem({ ...it, deleted: true }); await queueRecords([], [r]); openCustomer(cuid); };
+    card.querySelector('.del').onclick = async () => { if (!confirm(T(`Remove "${it.name}"?`, `להסיר את "${it.name}"?`))) return; await toTrash('item', `${curCust.name} – ${it.name}`, it); const r = await C.saveItem({ ...it, deleted: true }); await queueRecords([], [r]); openCustomer(cuid); };
     box.appendChild(card);
   }
 }
@@ -290,6 +297,7 @@ $('cSave').onclick = async () => {
 };
 $('cDelete').onclick = async () => {
   if (!confirm(T(`Delete ${curCust.name}? Their past checks stay in the history.`, `למחוק את ${curCust.name}? הבדיקות הקודמות נשארות בהיסטוריה.`))) return;
+  await toTrash('customer', curCust.name, curCust);
   const c = await C.saveCustomer({ ...curCust, deleted: true }); await queueRecords([c], []); runSync();
   show('customers', false);
 };
@@ -884,6 +892,32 @@ async function openCert() {
   certPreview(); showReceipt();
 }
 $('certBtn').onclick = openCert;
+/** The second bar on top of the report: the customer of this check, or "add to a new customer" for a check without one. */
+function showCustBar() {
+  const t = state.mode === 'check' ? state.target : null, b = $('custBar');
+  b.hidden = state.mode !== 'check';
+  b.classList.toggle('add', !t);
+  b.textContent = t ? `👤 ${t.customer.name}${t.item ? ` – ${itemLabel(t.item)}` : ''}` : `➕ ${T('Add to a new customer', 'הוסף ללקוח חדש')}`;
+}
+$('custBar').onclick = async () => {
+  const t = state.target;
+  if (t) { openCustomer(t.customer.uid); return; }
+  const scan = state.lastScan; if (!scan) return;
+  const name = (prompt(T('Name of the new customer:', 'שם הלקוח החדש:'), '') || '').trim(); if (!name) return;
+  const itemName = (prompt(T('Which mezuzah / door? (e.g. Front door)', 'איזו מזוזה / דלת? (למשל דלת כניסה)'), T('Front door', 'דלת כניסה')) || '').trim() || T('Mezuzah', 'מזוזה');
+  const c = await C.saveCustomer({ name });
+  let it = await C.saveItem({ customerUid: c.uid, name: itemName });
+  // this check now belongs to the new customer: it counts as the mezuzah's check of today
+  Object.assign(scan, { customerUid: c.uid, itemUid: it.uid, customerName: c.name, itemName: itemLabel(it) });
+  await db.put('scans', scan);
+  if (scan.stats) it = (await C.recordCheck(it.uid, scan.uid, scan.date)) || it;
+  state.target = { customer: c, item: it };
+  await queueRecords([c], [it]);
+  await queueScanUpdate(scan.uid, { customerUid: c.uid, itemUid: it.uid, customerName: c.name, itemName: scan.itemName });
+  runSync();
+  showCustBar();
+  $('forLine').textContent = `${T('For', 'עבור')}: ${c.name} – ${it.name} · ${dateStr(scan.date)}`;
+};
 async function saveResult() {
   const d = await certData();
   if (!d.verdict) { alert(T('Please choose the result first.', 'נא לבחור קודם את התוצאה.')); return false; }
@@ -1003,6 +1037,7 @@ function showReport(res, learned) {
     const it = t.item;
     $('forLine').textContent = `${T('For', 'עבור')}: ${t.customer.name} – ${it.name} · ${dateStr(Date.now())} · ${T('next check about', 'הבדיקה הבאה בערך')} ${dateStr(C.addMonths(Date.now(), it.months || C.DEFAULT_MONTHS))}`;
   }
+  showCustBar();
   stack.length = 0; stack.push('home');
   const q = res.quality || { warnings: [] };
   $('qualityBox').innerHTML = '';
@@ -1908,7 +1943,7 @@ async function showAiSection() {
     d.querySelector('b').textContent = `${r.letters.length ? r.letters.join(' ') + ' · ' : ''}${r.rule}`;
     d.querySelector('.small').textContent = `${T('From your words', 'מהמילים שלך')}: "${(r.from && r.from.why) || ''}" · ${dateStr(r.date)}`;
     d.querySelector('button').title = T('Delete this rule', 'מחק את הכלל');
-    d.querySelector('button').onclick = async () => { if (confirm(T('Delete this rule?', 'למחוק את הכלל?'))) { await deleteRule(r.id); showAiSection(); showAiLine(); } };
+    d.querySelector('button').onclick = async () => { if (confirm(T('Delete this rule?', 'למחוק את הכלל?'))) { await toTrash('rule', r.rule, r); await deleteRule(r.id); showAiSection(); showAiLine(); } };
     box.appendChild(d);
   }
 }
@@ -1969,6 +2004,7 @@ async function showSpotList() {
     const del = document.createElement('button'); del.textContent = '🗑'; del.setAttribute('aria-label', T('Forget these marks', 'שכח את הסימונים האלה'));
     del.onclick = async () => {
       if (!confirm(T('Forget the marked places on this letter? (The letter stays in the library.)', 'לשכוח את המקומות שסומנו באות הזאת? (האות נשארת בספרייה.)'))) return;
+      await toTrash('marks', `${T('Marked places on the letter', 'מקומות מסומנים באות')} ${r.label}`, r);
       const empty = { uid: r.uid, label: r.label, zoom: null, marks: [] };
       const pc = (await db.get('pcSpots')) || {}; delete pc[r.uid]; await db.set('pcSpots', pc);
       if (!r.fromPC) await saveSpot(empty);
@@ -2006,7 +2042,78 @@ $('loadModel').onchange = async (e) => {
   alert(T('Model loaded. It will be used from the next check.', 'המודל נטען. הוא ישמש מהבדיקה הבאה.'));
   openLibrary();
 };
-$('removeModel').onclick = async () => { if (!confirm(T('Remove the AI model from this phone?', 'להסיר את מודל הבינה מהטלפון?'))) return; state.modelJson = null; await db.set('model', null); openLibrary(); };
+$('removeModel').onclick = async () => { if (!confirm(T('Remove the AI model from this phone?', 'להסיר את מודל הבינה מהטלפון?'))) return; if (state.modelJson) await toTrash('model', T('The letter AI model', 'מודל הבינה של האותיות'), state.modelJson); state.modelJson = null; await db.set('model', null); openLibrary(); };
+// ---------- the recycle bin ----------
+const TRASH_KINDS = {
+  scan: ['📷', 'Check', 'בדיקה'], customer: ['👤', 'Customer', 'לקוח'], item: ['🚪', 'Mezuzah', 'מזוזה'], rule: ['📏', 'Rule', 'כלל'],
+  samples: ['🔤', 'Library letters', 'אותיות מהספרייה'], review: ['❓', 'Letters to review', 'אותיות לבדיקה'], badcuts: ['✂', 'Bad cuts', 'חיתוך שגוי'],
+  model: ['🧠', 'AI model', 'מודל בינה'], marks: ['⭕', 'Marked places', 'מקומות מסומנים'],
+};
+async function restoreTrash(t) {
+  const d = t.data;
+  if (t.kind === 'scan') { await db.put('scans', d); }
+  else if (t.kind === 'customer') { const c = await C.saveCustomer({ ...d, deleted: false }); await queueRecords([c], []); runSync(); }
+  else if (t.kind === 'item') { const it = await C.saveItem({ ...d, deleted: false }); await queueRecords([], [it]); runSync(); }
+  else if (t.kind === 'rule') { await mergeRules([d]); showAiLine(); }
+  else if (t.kind === 'samples' || t.kind === 'review') { for (const x of d) await db.put(t.kind, x); }
+  else if (t.kind === 'badcuts') { const now = (await db.get('badCuts')) || []; const have = new Set(now.map((x) => x.uid)); await db.set('badCuts', [...now, ...d.filter((x) => !have.has(x.uid))]); }
+  else if (t.kind === 'model') { state.modelJson = d; await db.set('model', d); }
+  else if (t.kind === 'marks') { if (!d.fromPC) await saveSpot(d); await queueMarks(d); spotsChanged(); runSync(); }
+  await trashForget(t.id);
+}
+async function openTrash() {
+  await purgeTrash();
+  const list = await trashList(), days = await trashDays();
+  $('trashInfo').textContent = list.length
+    ? T(`Deleted things are kept for ${days} days, then deleted forever by themselves.`, `דברים שנמחקו נשמרים ${days} ימים, ואחר כך נמחקים לצמיתות מעצמם.`)
+    : T('The bin is empty.', 'הפח ריק.');
+  $('trashEmpty').hidden = !list.length;
+  const ul = $('trashList'); ul.innerHTML = '';
+  for (const t of list) {
+    const k = TRASH_KINDS[t.kind] || ['🗑', t.kind, t.kind];
+    const left = Math.max(0, Math.ceil((t.date + days * 864e5 - Date.now()) / 864e5));
+    const li = document.createElement('li');
+    li.innerHTML = `<div class="tr-what"><b></b><div class="small"></div></div><div class="row"><button type="button" class="primary back">↩ ${T('Restore', 'שחזר')}</button><button type="button" class="danger gone">✕ ${T('Delete forever', 'מחק לצמיתות')}</button></div>`;
+    li.querySelector('b').textContent = `${k[0]} ${T(k[1], k[2])}: ${t.label}`;
+    li.querySelector('.small').textContent = `${T('Deleted', 'נמחק')} ${dateTimeStr(t.date)} · ${T(`deleted forever in ${left} days`, `יימחק לצמיתות בעוד ${left} ימים`)}`;
+    li.querySelector('.back').onclick = async () => { try { await restoreTrash(t); } catch (e) { alert(T('Could not restore: ', 'לא ניתן לשחזר: ') + e.message); } openTrash(); };
+    li.querySelector('.gone').onclick = async () => { if (!confirm(T('Delete this forever? This cannot be undone.', 'למחוק לצמיתות? אי אפשר לבטל.'))) return; await trashForget(t.id); openTrash(); };
+    ul.appendChild(li);
+  }
+}
+$('trashEmpty').onclick = async () => { if (!confirm(T('Delete everything in the bin forever? This cannot be undone.', 'למחוק את כל מה שבפח לצמיתות? אי אפשר לבטל.'))) return; await emptyTrash(); openTrash(); };
+$('trashDays').onchange = () => setTrashDays($('trashDays').value);
+trashDays().then((d) => { $('trashDays').value = String(d); });
+setTimeout(() => purgeTrash().catch(() => {}), 5000);
+
+// ---------- Qwen size: chosen by how strong the computer is; shown in Settings ----------
+async function showQwenSize(fresh = false) {
+  const el = $('qwenSize'), pull = $('qwenPull');
+  if (!el) return;
+  el.textContent = T('Checking the computer…', 'בודק את המחשב…'); pull.hidden = true;
+  if (fresh) await computerHw(true);
+  const st = await aiStatus(true), hw = st.hw || (await computerHw());
+  const sz = (tag) => QWEN_SIZES.find((q) => q.tag === tag);
+  const gb = (b) => `${Math.round(b / 1024 ** 3)}GB`;
+  const pc = hw ? `${T('RAM', 'זיכרון')} ${gb(hw.ram || 0)}${hw.vram ? ` · ${T('graphics card', 'כרטיס גרפי')} ${(hw.gpus[0] && hw.gpus[0].name) || ''} ${gb(hw.vram)}` : ` · ${T('no graphics card for AI', 'אין כרטיס גרפי לבינה')}`}${hw.from === 'browser' ? ` (${T('rough – the browser only', 'הערכה – רק לפי הדפדפן')})` : ''}` : T('unknown', 'לא ידוע');
+  const used = sz(st.model), want = sz(st.want);
+  el.textContent = st.state === 'off'
+    ? `${T('Qwen is not connected.', 'Qwen לא מחובר.')} ${T('Computer', 'המחשב')}: ${pc}.`
+    : `${T('In use', 'בשימוש')}: ${st.model}${used ? ` (${T(used.en, used.he)})` : ''} · ${T('Computer', 'המחשב')}: ${pc}.`
+      + (want && st.want !== st.model ? ` ${T(`The size that fits this computer is ${want.tag} (${want.en}${used && want.gb < used.gb ? ', faster here' : ''}) – it is not downloaded yet, so ${st.model} is used meanwhile.`, `הגודל שמתאים למחשב הזה הוא ${want.tag} (${want.he}${used && want.gb < used.gb ? ', מהיר יותר כאן' : ''}) – הוא עוד לא הורד, ולכן בינתיים משתמשים ב־${st.model}.`)}` : '')
+      + ` ${T('Rules and letters are the same for every Qwen size, so they move between computers.', 'הכללים והאותיות זהים לכל גודל של Qwen, ולכן עוברים בין מחשבים.')}`;
+  if (want && st.state !== 'off' && st.want !== st.model && st.route === 'direct') {
+    pull.hidden = false; pull.disabled = false;
+    pull.textContent = T(`⬇ Download Qwen ${want.tag} (${want.gb}GB)`, `⬇ הורד את Qwen ${want.tag} (${want.gb}GB)`);
+    pull.onclick = async () => {
+      pull.disabled = true;
+      try { await pullModel(want.tag, (f) => { pull.textContent = `${T('Downloading', 'מוריד')}… ${Math.round(f * 100)}%`; }); showQwenSize(); showAiLine(); }
+      catch (e) { pull.disabled = false; alert(T('The download did not work: ', 'ההורדה לא הצליחה: ') + e.message); }
+    };
+  }
+}
+$('qwenRecheck').onclick = () => showQwenSize(true);
+
 $('resetAll').onclick = async () => {
   if (!confirm(T('Are you sure? This erases EVERYTHING saved on this device (letter library, learned letters, Qwen\'s rules, checks, customers, settings) and the app starts from zero. This cannot be undone.',
     'האם אתה בטוח? זה ימחק את כל מה שנשמר במכשיר הזה (ספריית האותיות, האותיות שנלמדו, הכללים של Qwen, הבדיקות, הלקוחות, ההגדרות) והאפליקציה תתחיל מאפס. אי אפשר לבטל.'))) return;
@@ -2016,9 +2123,9 @@ $('resetAll').onclick = async () => {
   await db.eraseEverything();
   location.href = location.pathname;
 };
-$('clearLib').onclick = async () => { if (!confirm(T('Delete ALL letters in the library? This cannot be undone.', 'למחוק את כל האותיות בספרייה? אי אפשר לבטל.'))) return; await db.clear('samples'); openLibrary(); };
-$('clearBad').onclick = async () => { if (!confirm(T('Delete all the bad-cut examples? The app will stop catching such pieces by itself.', 'למחוק את כל הדוגמאות של חיתוך שגוי? האפליקציה תפסיק לזהות חלקים כאלה לבד.'))) return; await clearBadCuts(); openLibrary(); };
-$('clearReview').onclick = async () => { if (!confirm(T('Delete all letters waiting for review?', 'למחוק את כל האותיות שממתינות לבדיקה?'))) return; await db.clear('review'); openLibrary(); };
+$('clearLib').onclick = async () => { if (!confirm(T('Delete ALL letters in the library? (They go to the recycle bin.)', 'למחוק את כל האותיות בספרייה? (הן עוברות לפח האשפה.)'))) return; { const all = await db.all('samples'); if (all.length) await toTrash('samples', T(`${all.length} letters of the library`, `${all.length} אותיות מהספרייה`), all); } await db.clear('samples'); openLibrary(); };
+$('clearBad').onclick = async () => { if (!confirm(T('Delete all the bad-cut examples? The app will stop catching such pieces by itself.', 'למחוק את כל הדוגמאות של חיתוך שגוי? האפליקציה תפסיק לזהות חלקים כאלה לבד.'))) return; { const all = (await db.get('badCuts')) || []; if (all.length) await toTrash('badcuts', T(`${all.length} bad-cut examples`, `${all.length} דוגמאות של חיתוך שגוי`), all); } await clearBadCuts(); openLibrary(); };
+$('clearReview').onclick = async () => { if (!confirm(T('Delete all letters waiting for review?', 'למחוק את כל האותיות שממתינות לבדיקה?'))) return; { const all = await db.all('review'); if (all.length) await toTrash('review', T(`${all.length} letters waiting for review`, `${all.length} אותיות שממתינות לבדיקה`), all); } await db.clear('review'); openLibrary(); };
 
 // ---------- reference text ----------
 function refStatsText() {
@@ -2047,6 +2154,15 @@ async function openHistory() {
     const li = document.createElement('li');
     const st = s.stats;
     li.textContent = `${dateTimeStr(s.date)} — ${s.customerName ? `${s.customerName} – ${s.itemName}` : s.mode === 'learn' ? T('learn', 'למידה') : T('check', 'בדיקה')} — ${st ? T(`${st.matched}/${st.expected} letters, ${s.issues.length} places to check`, `${st.matched}/${st.expected} אותיות, ${s.issues.length} מקומות לבדיקה`) : T('no letters found', 'לא נמצאו אותיות')}`;
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'hist-del'; del.textContent = '🗑';
+    del.setAttribute('aria-label', T('Delete this check', 'מחק את הבדיקה הזאת'));
+    del.onclick = async (e) => {
+      e.stopPropagation();
+      if (!confirm(T('Delete this check? (It goes to the recycle bin.)', 'למחוק את הבדיקה הזאת? (היא עוברת לפח האשפה.)'))) return;
+      await toTrash('scan', li.firstChild.textContent, s); await db.del('scans', s.id); await finishOpenCheck(s);
+      openHistory();
+    };
+    li.appendChild(del);
     li.onclick = async () => {
       const cv = $('historyImg');
       if (s.photo) {
@@ -2289,7 +2405,7 @@ async function showDaily() {
     d.innerHTML = '<span><b></b><br><span class="small"></span></span><button type="button">🗑</button>';
     d.querySelector('b').textContent = r.rule;
     d.querySelector('.small').textContent = `${T('From your words', 'מהמילים שלך')}: "${(r.from && r.from.why) || ''}"`;
-    d.querySelector('button').onclick = async () => { await deleteRule(r.id); d.remove(); showAiLine(); };
+    d.querySelector('button').onclick = async () => { await toTrash('rule', r.rule, r); await deleteRule(r.id); d.remove(); showAiLine(); };
     list.appendChild(d);
   }
   box.querySelector('.row button').onclick = async () => { await db.set('aiDailySeen', Date.now()); box.hidden = true; };
@@ -2554,7 +2670,9 @@ function chooseFrame(img, data, w, h, opt = {}) {
 }
 
 // ---------- 15: the door / room of each mezuzah ----------
-const ROOMS = ['דלת כניסה', 'מטבח', 'סלון', 'חדר שינה', 'חדר ילדים', 'חדר עבודה', 'חדר אורחים', 'מרפסת', 'מחסן', 'משרד'];
+// the sofer's own list of doors / rooms (he can add to it); a room typed in the box is used only for this mezuzah
+const ROOMS = ['דלת כניסה', 'מטבח', 'חדר שינה', 'ממ״ד', 'חדר הורים'];
+const roomList = async () => (await db.get('roomList')) || ROOMS;
 function itemLabel(it) {
   if (!it) return '';
   const extra = setts.room ? [it.room && it.room !== it.name ? it.room : '', it.mark].filter(Boolean) : [];
@@ -2565,19 +2683,39 @@ function showRoomBox(it) {
   const box = $('roomBox');
   if (!setts.room || !it) { box.hidden = true; return; }
   box.hidden = false; roomSel = it.room || '';
-  const chips = $('roomChips'); chips.innerHTML = '';
-  const list = [...new Set([...ROOMS, ...(roomSel ? [roomSel] : [])])];
-  for (const r of [...list, T('Other…', 'אחר…')]) {
-    const b = document.createElement('button'); b.type = 'button'; b.textContent = r; b.classList.toggle('on', r === roomSel);
-    b.onclick = () => {
-      let v = r;
-      if (r === T('Other…', 'אחר…')) { v = (prompt(T('Which door / room?', 'איזו דלת / חדר?'), '') || '').trim(); if (!v) return; }
-      roomSel = roomSel === v ? '' : v; showRoomBox({ ...it, room: roomSel, mark: $('roomMark').value });
-    };
-    chips.appendChild(b);
-  }
+  $('roomInput').value = roomSel;
+  $('roomList').hidden = true;
   $('roomMark').value = it.mark || '';
 }
+async function fillRoomList() {
+  const ul = $('roomList'); ul.innerHTML = '';
+  const add = document.createElement('li'); add.className = 'room-add'; add.tabIndex = 0;
+  add.textContent = `➕ ${T('Add to the list', 'הוסף לרשימה')}`;
+  add.onclick = async () => {
+    const v = (prompt(T('New door / room for the list:', 'דלת / חדר חדש לרשימה:'), $('roomInput').value.trim()) || '').trim();
+    if (!v) return;
+    const list = await roomList(); if (!list.includes(v)) await db.set('roomList', [...list, v]);
+    pickRoom(v);
+  };
+  ul.appendChild(add);
+  for (const r of await roomList()) {
+    const li = document.createElement('li'); li.tabIndex = 0; li.classList.toggle('on', r === roomSel);
+    const n = document.createElement('span'); n.textContent = r; li.appendChild(n);
+    const x = document.createElement('button'); x.type = 'button'; x.className = 'room-x'; x.textContent = '✕'; x.setAttribute('aria-label', T('Remove from the list', 'הסר מהרשימה'));
+    x.onclick = async (e) => { e.stopPropagation(); if (!confirm(T(`Remove "${r}" from the list?`, `להסיר את "${r}" מהרשימה?`))) return; await db.set('roomList', (await roomList()).filter((y) => y !== r)); fillRoomList(); };
+    li.appendChild(x);
+    li.onclick = () => pickRoom(r);
+    li.onkeydown = (e) => { if (e.key === 'Enter') pickRoom(r); };
+    ul.appendChild(li);
+  }
+  ul.hidden = false;
+}
+function pickRoom(v) { roomSel = v; $('roomInput').value = v; $('roomList').hidden = true; }
+$('roomInput').onclick = fillRoomList;
+$('roomInput').onfocus = fillRoomList;
+$('roomInput').oninput = () => { roomSel = $('roomInput').value.trim(); }; // typed: only for this mezuzah, not added to the list
+$('roomInput').onkeydown = (e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); $('roomList').hidden = true; } };
+document.addEventListener('pointerdown', (e) => { if (!$('roomList').hidden && !e.target.closest('.room-pick')) $('roomList').hidden = true; });
 async function saveRoomBox() {
   const t = state.target;
   if (!setts.room || !t || !t.item) return;
@@ -2677,38 +2815,71 @@ async function fillJobAdd() {
   }
 }
 
-// ---------- 10: an unfinished check is kept, and opened again at the same place ----------
+// ---------- 10: unfinished checks are kept (several), and opened again at the same place ----------
+const OPEN_MAX = 8;
+/** The unfinished checks, newest first (an older version kept only one, as 'openCheck'). */
+async function openChecks() {
+  let list = (await db.get('openChecks')) || [];
+  const old = await db.get('openCheck');
+  if (old) { list = [old, ...list.filter((o) => o.scanUid !== old.scanUid)]; await db.set('openChecks', list); await db.set('openCheck', null); }
+  return list;
+}
 async function keepOpenCheck(scan, img, res, learned) {
   try {
     const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
     c.getContext('2d').drawImage(img, 0, 0);
     const src = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92));
-    await db.set('openCheck', { scanUid: scan.uid, k: -1, src, scale: res.src.scale, sw: res.src.w, sh: res.src.h, spotViews: state.spotViews || [], learned: { sure: learned.sure, unsure: learned.unsure }, date: Date.now() });
+    const oc = { scanUid: scan.uid, k: -1, src, scale: res.src.scale, sw: res.src.w, sh: res.src.h, spotViews: state.spotViews || [], learned: { sure: learned.sure, unsure: learned.unsure }, date: Date.now() };
+    await db.set('openChecks', [oc, ...(await openChecks()).filter((o) => o.scanUid !== scan.uid)].slice(0, OPEN_MAX));
   } catch { /* too big for this device: the check itself is saved anyway */ }
 }
 let posTimer = 0;
 function markPos(k) {
   clearTimeout(posTimer);
-  posTimer = setTimeout(async () => { const oc = await db.get('openCheck'); if (oc && state.lastScan && oc.scanUid === state.lastScan.uid) { oc.k = k; await db.set('openCheck', oc); } }, 400);
+  posTimer = setTimeout(async () => {
+    if (!state.lastScan) return;
+    const list = await openChecks(), oc = list.find((o) => o.scanUid === state.lastScan.uid);
+    if (oc) { oc.k = k; await db.set('openChecks', list); }
+  }, 400);
 }
-async function finishOpenCheck(scan) { const oc = await db.get('openCheck'); if (oc && (!scan || oc.scanUid === scan.uid)) await db.set('openCheck', null); }
+async function finishOpenCheck(scan) { if (!scan) return; const list = await openChecks(); if (list.some((o) => o.scanUid === scan.uid)) await db.set('openChecks', list.filter((o) => o.scanUid !== scan.uid)); }
 /** Done: the check counts as finished when every red place has an answer, or the result was saved. */
 $('reportDone').addEventListener('click', () => {
   const scan = state.lastScan;
   if (scan && (scan.result || (scan.issues || []).every((is) => is.answer || is.okLike))) finishOpenCheck(scan);
 });
 async function showResume() {
-  const box = $('resumeBox'); box.hidden = true;
-  const oc = await db.get('openCheck'); if (!oc) return;
-  const scan = (await db.all('scans')).find((s) => s.uid === oc.scanUid);
-  if (!scan || !scan.photo) { await db.set('openCheck', null); return; }
-  const left = (scan.issues || []).filter((is) => !is.answer && !is.okLike).length;
-  box.hidden = false;
-  box.innerHTML = `<b>▶ ${T('A check that was not finished', 'בדיקה שלא הסתיימה')}</b><div class="small"></div><div class="row"><button type="button" class="primary go">▶ ${T('Continue from the same place', 'המשך מאותו מקום')}</button><button type="button" class="end">✕ ${T('I finished it', 'סיימתי איתה')}</button></div>`;
-  box.querySelector('.small').textContent = `${scan.customerName ? `${scan.customerName} – ${scan.itemName} · ` : ''}${dateTimeStr(scan.date)} · ${oc.k >= 0 ? `${T('place', 'מקום')} ${oc.k + 1} · ` : ''}${T(`${left} places without an answer`, `${left} מקומות בלי תשובה`)}`;
-  box.querySelector('.go').onclick = () => resumeCheck(oc, scan);
-  box.querySelector('.end').onclick = async () => { await db.set('openCheck', null); box.hidden = true; };
+  const box = $('resumeBox'), wrap = $('resumeWrap');
+  box.innerHTML = ''; wrap.hidden = true;
+  const all = await db.all('scans'), list = [];
+  for (const oc of await openChecks()) { const scan = all.find((x) => x.uid === oc.scanUid); if (scan && scan.photo) list.push({ oc, scan }); }
+  if (list.length !== (await openChecks()).length) await db.set('openChecks', list.map((x) => x.oc));
+  if (!list.length) return;
+  wrap.hidden = false;
+  const fold = !!(await db.get('resumeFold')); $('resumeFold').checked = fold;
+  // one closed line per unfinished check; opening it shows "continue" and "I finished with it"
+  const line = ({ oc, scan }) => {
+    const d = document.createElement('details'); d.className = 'resume-one';
+    const left = (scan.issues || []).filter((is) => !is.answer && !is.okLike).length;
+    d.innerHTML = `<summary><b></b> <span class="small"></span></summary><div class="row"><button type="button" class="primary go">▶ ${T('Continue from the same place', 'המשך מאותו מקום')}</button><button type="button" class="end">✓ ${T('I finished with it', 'סיימתי איתה')}</button></div>`;
+    d.querySelector('b').textContent = scan.customerName ? `${scan.customerName} – ${scan.itemName}` : T('Check without a customer', 'בדיקה בלי לקוח');
+    d.querySelector('.small').textContent = `· ${dateTimeStr(scan.date)} · ${oc.k >= 0 ? `${T('place', 'מקום')} ${oc.k + 1} · ` : ''}${T(`${left} without an answer`, `${left} בלי תשובה`)}`;
+    d.querySelector('.go').onclick = () => resumeCheck(oc, scan);
+    d.querySelector('.end').onclick = async () => { await finishOpenCheck(scan); showResume(); };
+    return d;
+  };
+  if (fold) {
+    const all1 = document.createElement('details'); all1.className = 'resume-all';
+    all1.innerHTML = `<summary><b>▶ ${T(`Checks that were not finished (${list.length})`, `בדיקות שלא הסתיימו (${list.length})`)}</b></summary>`;
+    for (const x of list) all1.appendChild(line(x));
+    box.appendChild(all1);
+  } else {
+    const h = document.createElement('b'); h.className = 'resume-head'; h.textContent = `▶ ${list.length > 1 ? T(`Checks that were not finished (${list.length})`, `בדיקות שלא הסתיימו (${list.length})`) : T('A check that was not finished', 'בדיקה שלא הסתיימה')}`;
+    box.appendChild(h);
+    for (const x of list) box.appendChild(line(x));
+  }
 }
+$('resumeFold').onchange = async () => { await db.set('resumeFold', $('resumeFold').checked); showResume(); };
 async function resumeCheck(oc, scan) {
   show('busy', false); $('busyMsg').textContent = T('Opening the check…', 'פותח את הבדיקה…');
   try {
@@ -3236,7 +3407,7 @@ async function fillRules() {
     };
     d.querySelector('.dl').onclick = async () => {
       if (!confirm(T('Delete this rule?', 'למחוק את הכלל?'))) return;
-      await deleteRule(r.id);
+      await toTrash('rule', r.rule, r); await deleteRule(r.id);
       pushUndo({ label: T('deleted rule', 'מחיקת כלל'), undo: async () => { await mergeRules([r]); if (!$('rules').hidden) fillRules(); }, redo: async () => { await deleteRule(r.id); if (!$('rules').hidden) fillRules(); } });
       showAiLine(); fillRules();
     };

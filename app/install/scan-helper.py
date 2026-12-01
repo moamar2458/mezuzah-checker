@@ -12,7 +12,7 @@ import json, os, re, shutil, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSION = '1.1'
+VERSION = '1.2'
 PORT = int(os.environ.get('MEZUZAH_SCAN_PORT', '17345'))
 ALLOWED = {'https://moamar2458.github.io'}
 LOCAL = re.compile(r'^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$')
@@ -270,6 +270,37 @@ def scan(device, dpi):
     raise RuntimeError(err)
 
 
+# ---------- how strong this computer is (for choosing the Qwen size) ----------
+def hardware():
+    ram = 0
+    try:
+        with open('/proc/meminfo') as f:
+            for line in f:
+                if line.startswith('MemTotal:'):
+                    ram = int(line.split()[1]) * 1024
+    except Exception:
+        pass
+    gpus = []
+    if shutil.which('nvidia-smi'):
+        try:
+            out = subprocess.run(['nvidia-smi', '--query-gpu=name,memory.total', '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=8).stdout
+            for line in out.strip().splitlines():
+                name, mem = [x.strip() for x in line.rsplit(',', 1)]
+                gpus.append({'name': name, 'vram': int(float(mem)) * 1024 * 1024})
+        except Exception:
+            pass
+    if not gpus:  # AMD (and some others) say how much memory the graphics card has here
+        import glob
+        for f in glob.glob('/sys/class/drm/card*/device/mem_info_vram_total'):
+            try:
+                v = int(open(f).read().strip())
+                if v > 512 * 1024 * 1024:
+                    gpus.append({'name': 'AMD', 'vram': v})
+            except Exception:
+                pass
+    return {'ram': ram, 'cpus': os.cpu_count() or 0, 'gpus': gpus}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = 'mezuzah-scan-helper/' + VERSION
 
@@ -311,6 +342,8 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == '/status':
             return self.json(200, {'ok': True, 'app': 'mezuzah-scan-helper', 'version': VERSION, 'sane': has_sane(), 'busy': scan_lock.locked(), 'voice': voice_ready()})
+        if u.path == '/hw':
+            return self.json(200, {'ok': True, **hardware()})
         if u.path == '/scanners':
             return self.json(200, {'ok': True, 'sane': has_sane(), 'list': list_scanners('fresh' in parse_qs(u.query))})
         self.json(404, {'ok': False, 'error': 'not found'})

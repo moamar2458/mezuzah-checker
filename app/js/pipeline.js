@@ -9,7 +9,7 @@ import { median } from './imageproc.js';
 import { T } from './i18n.js';
 import { ZOOM, viewSquare, findTaught, goodLike, similarMark } from './spots.js';
 import { findKlaf, warpQuad } from './klaf.js';
-import { STYLES, guessStyle, styleOutliers, styleName } from './styles.js';
+import { STYLES, guessStyle, styleOutliers, styleName, explainStyle } from './styles.js';
 
 const name = (ch) => T(`${ch} (${LETTER_NAMES[ch]})`, ch);
 
@@ -274,7 +274,10 @@ export function analyze(rgbaIn, wIn, hIn, opts) {
       styleIssues[st.id] = styleOutliers(items, protos, st.id).map((o) => {
         const g = letters[o.i], r = ref[g.ref];
         const [x, y, rr] = center(g);
+        const it = items.find((q) => q.i === o.i), P = protos[st.id][r.ch];
+        const ex = it && P ? explainStyle(it.x, P.p, r.ch) : null;
         return { x, y, r: Math.max(rr, H * 0.6), px: x, py: y, li: o.i, label: r.ch, refIndex: r.index, kind: 'style', style: st.id,
+          why: ex ? T(`Not as in ${st.en} ktav: ${ex.en}`, `לא לפי כתב ${st.he}: ${ex.he}`) : undefined,
           note: T(`The shape of ${name(r.ch)} is far from ${st.en} ktav, and from the other ${name(r.ch)} letters here (word ${r.wordText}) - check`, `צורת ה־${r.ch} רחוקה מכתב ${st.he} ומשאר ה־${r.ch} במזוזה (מילה ${r.wordText}) - לבדוק`) };
       });
     }

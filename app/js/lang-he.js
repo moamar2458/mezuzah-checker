@@ -15,6 +15,7 @@ export const HE_APP = {
   'This app never decides whether a mezuzah is kosher. It only points to places for the sofer to check.': 'האפליקציה לעולם אינה פוסקת אם המזוזה כשרה. היא רק מראה לסופר מקומות לבדוק.',
   'Customer': 'לקוח',
   'Type a name to search or add': 'הקלד שם לחיפוש או להוספה',
+  'Tap to choose, or type a room for this check': 'לחץ לבחירה מהרשימה, או הקלד חדר לבדיקה הזאת',
   'Which mezuzah?': 'איזו מזוזה?',
   'New: e.g. Front door, Kitchen, Bedroom': 'חדשה: למשל דלת כניסה, מטבח, חדר שינה',
   'Add': 'הוסף',

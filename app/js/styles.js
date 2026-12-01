@@ -97,3 +97,48 @@ export function styleOutliers(items, protos, style, { max = 6 } = {}) {
   }
   return out.sort((a, b) => b.d / b.med - a.d / a.med).slice(0, max);
 }
+
+// ---------- why a letter is "not as in this ktav": which part of the shape differs from the usual shape ----------
+// The letter and the usual shape are both 16×16 (1 = ink). Each part is compared by its length (from where the ink starts
+// to where it ends) and by how much ink it has: e.g. "the roof of the ה is shorter than usual", "the left leg is too long".
+const ROOF = 'בגדהחטכךמםנןפףקרת', HEADS = 'אטעצץשי', BASE = 'בטכמםסצנ', DOWN = 'ךןףץק';
+function partName(L, side) {
+  if (side === 'top') return L === 'ל' ? ['the neck', 'הצוואר', 'm'] : HEADS.includes(L) ? ['the heads', 'הראשים', 'p'] : ROOF.includes(L) ? ['the roof', 'הגג', 'm'] : ['the top', 'החלק העליון', 'm'];
+  if (side === 'bottom') return DOWN.includes(L) ? ['the leg going down', 'הרגל היורדת', 'f'] : BASE.includes(L) ? ['the base', 'הבסיס', 'm'] : ['the bottom', 'החלק התחתון', 'm'];
+  if (side === 'left') return 'הקחת'.includes(L) ? ['the left leg', 'הרגל השמאלית', 'f'] : ['the left side', 'הצד השמאלי', 'm'];
+  return 'דהחרךת'.includes(L) ? ['the right leg', 'הרגל הימנית', 'f'] : ['the right side', 'הצד הימני', 'm'];
+}
+const ADJ = { short: ['shorter', ['קצר', 'קצרה', 'קצרים']], long: ['longer', ['ארוך', 'ארוכה', 'ארוכים']], thin: ['thinner', ['דק', 'דקה', 'דקים']], thick: ['thicker', ['עבה', 'עבה', 'עבים']] };
+const adjHe = (a, g) => ADJ[a][1][g === 'f' ? 1 : g === 'p' ? 2 : 0];
+/** [{ side, kind: 'short'|'long'|'thin'|'thick', size }] – the clearest differences first. */
+function shapeDiffs(x, P) {
+  const a = x.length === 256 ? x : pool(x), TH = 0.35;
+  const bands = { top: [0, 4, 0, 16, 'h'], bottom: [12, 16, 0, 16, 'h'], left: [3, 16, 0, 4, 'v'], right: [3, 16, 12, 16, 'v'] };
+  const out = [];
+  for (const [side, [y0, y1, x0, x1, dir]] of Object.entries(bands)) {
+    const span = (g) => { // length of the ink along the band
+      let lo = 99, hi = -1;
+      for (let y = y0; y < y1; y++) for (let xx = x0; xx < x1; xx++) if (g[y * 16 + xx] > TH) { const v = dir === 'h' ? xx : y; lo = Math.min(lo, v); hi = Math.max(hi, v); }
+      return hi < 0 ? 0 : hi - lo + 1;
+    };
+    const inkOf = (g) => { let s = 0; for (let y = y0; y < y1; y++) for (let xx = x0; xx < x1; xx++) s += g[y * 16 + xx]; return s; };
+    const sa = span(a), sp = span(P), d = sa - sp;
+    if (sp >= 3 && Math.abs(d) >= 2) out.push({ side, kind: d < 0 ? 'short' : 'long', size: Math.abs(d) / 16 + 0.2 });
+    const ia = inkOf(a), ip = inkOf(P);
+    if (ip > 2 && Math.abs(ia - ip) / ip > 0.45) out.push({ side, kind: ia < ip ? 'thin' : 'thick', size: Math.abs(ia - ip) / ip / 3 });
+  }
+  return out.sort((p, q) => q.size - p.size);
+}
+/** A short reason in both languages, e.g. { en: 'the roof of the ה is shorter than usual', he: 'הגג של ה־ה קצר מהרגיל' }, or null. */
+export function explainStyle(x, P, L) {
+  if (!x || !P) return null;
+  const seen = new Set(), parts = [];
+  for (const d of shapeDiffs(x, P)) {
+    if (seen.has(d.side)) continue; seen.add(d.side);
+    const [en, he, g] = partName(L, d.side);
+    parts.push({ en: `${en} of the ${L} is ${ADJ[d.kind][0]} than usual`, he: `${he} של ה־${L} ${adjHe(d.kind, g)} מהרגיל` });
+    if (parts.length === 2) break;
+  }
+  if (!parts.length) return { en: `the whole shape of the ${L} is different from the usual ${L}`, he: `הצורה הכללית של ה־${L} שונה מה־${L} הרגילה` };
+  return { en: parts.map((p) => p.en).join('; '), he: parts.map((p) => p.he).join('; ') };
+}

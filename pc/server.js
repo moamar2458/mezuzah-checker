@@ -8,6 +8,7 @@
 //
 // No installs besides Node.js. All data stays on this PC.
 import http from 'node:http';
+import os from 'node:os';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -56,6 +57,18 @@ saveConfig();
 const libFile = path.join(DATA, 'library.jsonl');
 const recordsFile = path.join(DATA, 'customers.json');
 const records = fs.existsSync(recordsFile) ? JSON.parse(fs.readFileSync(recordsFile, 'utf8')) : { customers: {}, items: {} };
+// how strong this PC is (RAM, graphics card memory) – the app chooses the Qwen size by it
+const runQuiet = (cmd, args) => new Promise((r) => execFile(cmd, args, { timeout: 8000, windowsHide: true }, (e, out) => r(e ? '' : String(out))));
+async function hardware() {
+  const gpus = [];
+  for (const line of (await runQuiet('nvidia-smi', ['--query-gpu=name,memory.total', '--format=csv,noheader,nounits'])).trim().split(/\r?\n/)) {
+    const k = line.lastIndexOf(','); if (k > 0) gpus.push({ name: line.slice(0, k).trim(), vram: Math.round(parseFloat(line.slice(k + 1)) * 1048576) });
+  }
+  if (!gpus.length && process.platform === 'linux') {
+    try { for (const d of fs.readdirSync('/sys/class/drm')) { try { const v = Number(fs.readFileSync(`/sys/class/drm/${d}/device/mem_info_vram_total`, 'utf8')); if (v > 536870912 && !gpus.some((g) => g.vram === v)) gpus.push({ name: 'AMD', vram: v }); } catch { /* not a card */ } } } catch { /* no drm */ }
+  }
+  return { ok: true, ram: os.totalmem(), cpus: os.cpus().length, gpus };
+}
 function mergeRecords(b) {
   let n = 0;
   for (const kind of ['customers', 'items']) {
@@ -454,6 +467,7 @@ async function api(req, res, p) {
       if (b.level) mt.level = b.level;
       if (Array.isArray(b.issues)) mt.issues = b.issues.slice(0, 500);
       if (typeof b.scribe === 'string') mt.scribe = b.scribe.slice(0, 80);
+      if (typeof b.customerUid === 'string' && typeof b.itemUid === 'string') { mt.customerUid = safeId(b.customerUid); mt.itemUid = safeId(b.itemUid); mt.customerName = String(b.customerName || '').slice(0, 120); mt.itemName = String(b.itemName || '').slice(0, 120); }
       if (b.receipt && typeof b.receipt === 'object') mt.receipt = { no: Number(b.receipt.no) || 0, total: Number(b.receipt.total) || 0, date: Number(b.receipt.date) || Date.now() };
       if (Array.isArray(b.aiChanges)) mt.aiChanges = b.aiChanges.slice(0, 20).map((x) => String(x || '').slice(0, 200));
       await fsp.writeFile(f, JSON.stringify(mt));
@@ -469,6 +483,7 @@ async function api(req, res, p) {
     } catch { return send(res, 404, { error: 'not found' }); }
   }
   if (p === '/api/records' && m === 'POST') return send(res, 200, { ok: true, changed: mergeRecords(await readBody(req)) });
+  if (p === '/api/hw' && m === 'GET') return send(res, 200, await hardware());
   if (p === '/api/records' && m === 'GET') return send(res, 200, { customers: Object.values(records.customers), items: Object.values(records.items) });
   if (p === '/api/export.csv') {
     // every check, one line each – for Excel or for importing into another app (e.g. Melechet Sofer)

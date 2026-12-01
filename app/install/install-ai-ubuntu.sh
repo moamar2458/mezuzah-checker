@@ -3,7 +3,19 @@
 # Open it once:  bash ~/Downloads/install-ai-ubuntu.sh   (it asks for your computer password once)
 # Only the PC helper (scanner + Hebrew voice):  bash ~/Downloads/install-ai-ubuntu.sh --scanner
 # Everything stays on this computer. Running it again is safe: it only does what is missing.
-MODEL="qwen3.5:4b"
+# The Qwen size is chosen by how strong this computer is (the app chooses the same way):
+#   graphics card 20GB+ → 27b · 9GB+ (or no card and 48GB RAM) → 9b · 4GB+ (or 12GB RAM) → 4b · weaker → 2b
+pick_model() {
+  local vram=0 v ram
+  if command -v nvidia-smi >/dev/null 2>&1; then v=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | sort -n | tail -1); v=${v%%.*}; [ -n "$v" ] && vram=$v; fi
+  for f in /sys/class/drm/card*/device/mem_info_vram_total; do [ -r "$f" ] || continue; v=$(( $(cat "$f") / 1048576 )); [ "$v" -gt "$vram" ] && vram=$v; done
+  ram=$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo); vram=$(( vram / 1024 ))
+  if [ "$vram" -ge 20 ]; then echo qwen3.5:27b
+  elif [ "$vram" -ge 9 ] || { [ "$vram" -eq 0 ] && [ "$ram" -ge 48 ]; }; then echo qwen3.5:9b
+  elif [ "$vram" -ge 4 ] || [ "$ram" -ge 12 ]; then echo qwen3.5:4b
+  else echo qwen3.5:2b; fi
+}
+MODEL="${MODEL:-$(pick_model)}"
 ORIGINS="https://moamar2458.github.io"
 SITE="https://moamar2458.github.io/mezuzah-checker/app"
 SCAN_PORT=17345
@@ -110,7 +122,7 @@ curl -s -m 2 http://127.0.0.1:11434/api/tags >/dev/null || fail "Ollama לא ע�
 say "3/4 עוזר הסורק / the scanner helper"
 install_scanner
 
-say "4/4 מוריד את Qwen ($MODEL, בערך 3.4GB – זה לוקח זמן) / Downloading Qwen"
+say "4/4 מוריד את Qwen ($MODEL – הגודל שמתאים למחשב הזה; זה לוקח זמן) / Downloading Qwen"
 ollama pull "$MODEL" || fail "ההורדה של Qwen נכשלה / Qwen download failed"
 
 CODE=$(curl -s -m 3 -o /dev/null -w "%{http_code}" -H "Origin: $ORIGINS" http://127.0.0.1:11434/api/tags)

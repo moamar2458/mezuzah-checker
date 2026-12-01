@@ -17,7 +17,55 @@ export const AI_MODEL = 'qwen3.5:4b';
 const ON_PC = typeof location !== 'undefined' && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 const DESKTOP = typeof matchMedia !== 'undefined' && matchMedia('(pointer: fine)').matches;
 
-export async function aiSettings() { return { url: AI_URL, model: AI_MODEL, ...((await db.get('aiSettings')) || {}) }; }
+// ---------- one app for every computer: the Qwen size is chosen by how strong the computer is ----------
+// Rules and the letter library do not depend on the size: they are plain words and letter pictures, shared by all.
+export const QWEN_SIZES = [
+  { tag: 'qwen3.5:2b', gb: 2.7, en: 'small', he: 'קטן' },
+  { tag: 'qwen3.5:4b', gb: 3.4, en: 'medium', he: 'בינוני' },
+  { tag: 'qwen3.5:9b', gb: 6.6, en: 'large', he: 'גדול' },
+  { tag: 'qwen3.5:27b', gb: 17, en: 'very large', he: 'גדול מאוד' },
+];
+const GB = 1024 ** 3;
+/** RAM and graphics card memory of the computer Qwen runs on (the PC helper, or the PC program for a phone). */
+let hwCache = null;
+export async function computerHw(fresh = false) {
+  if (hwCache && !fresh) return hwCache;
+  let hw = null;
+  if (ON_PC || DESKTOP) {
+    const t = timed(4000);
+    try { const r = await fetch('http://127.0.0.1:17345/hw', { signal: t.signal }); if (r.ok) hw = { ...(await r.json()), from: 'helper' }; } catch { /* no helper */ } finally { t.done(); }
+  }
+  if (!hw) { try { const ss = await getSettings(); if (ss.code) hw = { ...(await (await pcRequest('/api/hw', { timeout: 6000 })).json()), from: 'pc' }; } catch { /* PC not reachable */ } }
+  if (!hw && (ON_PC || DESKTOP) && typeof navigator !== 'undefined') hw = { ram: (navigator.deviceMemory || 4) * GB, gpus: [], from: 'browser' }; // the browser only knows roughly
+  if (hw) { hw.vram = Math.max(0, ...(hw.gpus || []).map((g) => g.vram || 0)); hwCache = hw; await db.set('computerHw', hw); }
+  return hw || (await db.get('computerHw')) || null;
+}
+/** Which size fits: in the graphics card when there is one with enough memory, else in the RAM (slower). */
+export function sizeFor(hw) {
+  if (!hw) return QWEN_SIZES[1];
+  const vram = (hw.vram || 0) / GB, ram = (hw.ram || 0) / GB;
+  if (vram >= 20) return QWEN_SIZES[3];
+  if (vram >= 9 || (!vram && ram >= 48)) return QWEN_SIZES[2];
+  if (vram >= 4 || ram >= 12) return QWEN_SIZES[1];
+  return QWEN_SIZES[0];
+}
+export async function aiSettings() {
+  const own = (await db.get('aiSettings')) || {};
+  return { url: AI_URL, ...own, model: own.manualModel || (status && status.model) || own.autoModel || AI_MODEL };
+}
+/** Download a Qwen size into Ollama on this computer (only directly on the PC). onPart(done 0..1). */
+export async function pullModel(tag, onPart) {
+  if ((await reach()) !== 'direct') throw new Error('only on the PC');
+  const r = await fetch(AI_URL + '/api/pull', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: tag, stream: true }) });
+  if (!r.ok || !r.body) throw new Error(`Ollama ${r.status}`);
+  const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+  for (;;) {
+    const { value, done } = await rd.read(); if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let k; while ((k = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, k); buf = buf.slice(k + 1); try { const j = JSON.parse(line); if (j.error) throw new Error(j.error); if (j.total && onPart) onPart(j.completed / j.total); } catch (e) { if (e.message && !e.message.startsWith('Unexpected')) throw e; } }
+  }
+  status = null;
+}
 export async function saveAiSettings(s) { await db.set('aiSettings', { ...(await db.get('aiSettings') || {}), ...s }); status = null; }
 
 const timed = (ms) => { const c = new AbortController(); const t = setTimeout(() => c.abort(), ms); return { signal: c.signal, done: () => clearTimeout(t) }; };
@@ -61,6 +109,7 @@ function pump() {
 export function ask({ text, images = [], schema = null, max = 200, now = false, timeout = 900000, system = '' }) {
   return new Promise((resolve, reject) => {
     line.push({ now, resolve, reject, run: async () => {
+      await aiStatus();
       const s = await aiSettings();
       const msgs = [];
       const FIN = 'כשאתה מזכיר אות סופית (ך ם ן ף ץ) בפני עצמה, כתוב אחריה "סופית", למשל "ך סופית".';
@@ -107,8 +156,19 @@ export async function aiStatus(force = false) {
     }
   }
   const models = tags ? (tags.models || []).map((m) => m.name) : [];
-  const has = models.some((m) => m === s.model || m === `${s.model}:latest`);
-  status = { at: Date.now(), state: !tags ? 'off' : has ? 'ok' : 'nomodel', route, models, why, model: s.model };
+  const have = (t) => models.some((m) => m === t || m === `${t}:latest`);
+  // the size that fits this computer; if it is not downloaded yet, the biggest Qwen that is (not bigger than what fits)
+  const own = (await db.get('aiSettings')) || {};
+  const hw = tags ? await computerHw() : null;
+  const want = own.manualModel ? { tag: own.manualModel } : sizeFor(hw);
+  let model = want.tag;
+  if (tags && !have(model) && !own.manualModel) {
+    const i = QWEN_SIZES.findIndex((q) => q.tag === want.tag);
+    const got = QWEN_SIZES.slice(0, i + 1).reverse().find((q) => have(q.tag)) || QWEN_SIZES.find((q) => have(q.tag));
+    if (got) model = got.tag;
+  }
+  if (tags && own.autoModel !== model) await db.set('aiSettings', { ...own, autoModel: model });
+  status = { at: Date.now(), state: !tags ? 'off' : have(model) ? 'ok' : 'nomodel', route, models, why, model, want: want.tag, hw };
   return status;
 }
 

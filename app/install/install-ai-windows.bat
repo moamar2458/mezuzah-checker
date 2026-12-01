@@ -60,7 +60,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$ok=$false; for ($i=0; $i -lt 60; $i++) { try { Invoke-WebRequest 'http://127.0.0.1:11434/api/tags' -UseBasicParsing -TimeoutSec 2 | Out-Null; $ok=$true; break } catch { Start-Sleep 1 } };" ^
   "if (-not $ok) { throw 'Ollama did not start' };" ^
   "try { $r = Invoke-WebRequest 'http://127.0.0.1:11434/api/tags' -Headers @{ Origin = $env:ORIGINS } -UseBasicParsing -TimeoutSec 5; Write-Host '   OK: the checker site can reach Ollama' } catch { throw ('The site is still blocked (' + $_.Exception.Message + ') - OLLAMA_ORIGINS was not taken') };" ^
-  "Write-Host ('== 3/3 Downloading Qwen ' + $env:MODEL + ' (about 3.4 GB - this takes a while)');" ^
+  "$vr = 0; try { $vr = [int64](& nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | Sort-Object { [double]$_ } | Select-Object -Last 1) * 1MB } catch { }; if (-not $vr) { try { foreach ($k in Get-ChildItem 'HKLM:\SYSTEM\ControlSet001\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' -EA SilentlyContinue) { $q = (Get-ItemProperty $k.PSPath -EA SilentlyContinue).'HardwareInformation.qwMemorySize'; if ($q -and [int64]$q -gt $vr) { $vr = [int64]$q } } } catch { } }; $ram = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory; $vg = [math]::Floor($vr / 1GB); $rg = [math]::Floor($ram / 1GB);" ^
+  "$env:MODEL = if ($vg -ge 20) { 'qwen3.5:27b' } elseif ($vg -ge 9 -or ($vg -eq 0 -and $rg -ge 48)) { 'qwen3.5:9b' } elseif ($vg -ge 4 -or $rg -ge 12) { 'qwen3.5:4b' } else { 'qwen3.5:2b' };" ^
+  "Write-Host ('== 3/3 Downloading Qwen ' + $env:MODEL + ' (the size that fits this computer - this takes a while)');" ^
   "$o = if (Test-Path $exe) { $exe } else { 'ollama' }; & $o pull $env:MODEL; if ($LASTEXITCODE) { throw 'Qwen download failed' };" ^
   "Write-Host ''; Write-Host '== All done! Go back to the checker: it shows connected.  /  הכול מוכן! חזור לבודק – יופיע מחובר'"
 if errorlevel 1 (
