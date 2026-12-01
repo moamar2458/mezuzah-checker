@@ -544,3 +544,10 @@ body[data-screen="camera"] .cam-buttons { flex: none; flex-wrap: nowrap; gap: 4p
 canvas.pz-on, img.pz-on { cursor: grab; position: relative; z-index: 1; }
 canvas.pz-drag, img.pz-drag { cursor: grabbing; user-select: none; }
 #zoomCanvas.pz-on, #frameCanvas.pz-on { cursor: crosshair; }
+/* 1.0.11: "which check" page; "check without a customer" first on the "who" page */
+.who-skip { width: 100%; font-size: 19px; padding: 16px; margin: 4px 0 14px; font-weight: 700; }
+.kind-for { margin: 0 0 8px; }
+.kind-src { display: grid; gap: 10px; margin: -4px 0 16px; }
+.kind-src .big, .kind-src .file-btn { width: 100%; margin: 0; text-align: center; }
+.kind-src[hidden] { display: none; }
+.who-skip, .kind-src .big, .kind-src .file-btn { text-align: center; justify-content: center; }

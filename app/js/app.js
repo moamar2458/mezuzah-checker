@@ -53,6 +53,7 @@ const TITLES = {
   learned: T('Learned', 'נלמד'), retake: T('Take the photo again', 'צלם שוב'), review: T('Review unsure letters', 'אותיות לבדיקה'), library: T('Library & AI', 'ספרייה ובינה'), reference: T('Reference text', 'נוסח המזוזה'), history: T('History', 'היסטוריה'),
   who: T('Who is this check for?', 'עבור מי הבדיקה?'), customers: T('Customers & reminders', 'לקוחות ותזכורות'), customer: T('Customer', 'לקוח'), compare: T('Before / after', 'לפני / אחרי'), cert: T('Result & certificate', 'תוצאה ותעודה'),
   frame: T('Check the frame', 'בדיקת המסגרת'), spotfix: T('Spot check after a fix', 'בדיקת מזוזה נקודתית'), light: T('Light-through check', 'בדיקה מול האור'),
+  kind: T('Which check?', 'איזו בדיקה?'),
   rules: T('Rules Qwen learned', 'הכללים ש־Qwen למד'), settings: T('Settings', 'הגדרות'), parts: T('Photograph in parts', 'צילום בחלקים'), student: T('Student learning', 'לימוד לתלמיד'), stats: T('Statistics', 'סטטיסטיקה'), jobs: T('Jobs', 'עבודות'),
 };
 
@@ -76,7 +77,7 @@ function show(id, push = true) {
   document.body.dataset.screen = id;
   $('backBtn').hidden = id === 'home';
   window.scrollTo(0, 0);
-  const enter = { home: refreshHome, review: openReview, library: openLibrary, reference: openReference, history: openHistory, customers: openCustomers, who: openWho, rules: openRules, student: openStudent, stats: openStats, jobs: openJobs, spotfix: openSpotFix, light: openLight, settings: openLibrary }[id];
+  const enter = { home: refreshHome, review: openReview, library: openLibrary, reference: openReference, history: openHistory, customers: openCustomers, who: openWho, kind: openKind, rules: openRules, student: openStudent, stats: openStats, jobs: openJobs, spotfix: openSpotFix, light: openLight, settings: openLibrary }[id];
   if (enter) enter();
 }
 $('backBtn').onclick = () => show(stack.pop() || 'home', false);
@@ -174,8 +175,23 @@ $('newItemBtn').onclick = async () => {
   await pickCustomer(whoCust);
   [...$('itemPick').children].at(-1).click();
 };
-$('whoGo').onclick = async () => { await saveRoomBox(); startCapture('check', true); };
-$('whoSkip').onclick = () => { state.target = null; $('roomBox').hidden = true; startCapture('check', true); };
+$('whoGo').onclick = async () => { await saveRoomBox(); show('kind'); };
+$('whoSkip').onclick = () => { state.target = null; $('roomBox').hidden = true; show('kind'); };
+
+// ---------- which check: a regular check (scanner / file / photo), in parts, a spot check, or against the light ----------
+async function openKind() {
+  partsReset();
+  const t = state.target;
+  $('kindFor').textContent = t ? `${T('For', 'עבור')}: ${t.customer.name}${t.item ? ` – ${t.item.name}` : ''}` : T('Check without a customer', 'בדיקה בלי לקוח');
+  $('kindSrc').hidden = true; $('kindCheck').setAttribute('aria-expanded', 'false');
+  const ss = await getSettings();
+  $('kindScan').hidden = !(DESKTOP || (ss.code && ss.scan));
+  scanHelperStatus().then((h) => { if (h.ok) $('kindScan').hidden = false; });
+}
+$('kindCheck').onclick = () => { const open = $('kindSrc').hidden; $('kindSrc').hidden = !open; $('kindCheck').setAttribute('aria-expanded', String(open)); };
+$('kindPhoto').onclick = () => { partsReset(); startCapture('check', true); };
+$('kindScan').onclick = () => { if (!refGate()) return; partsReset(); state.mode = 'check'; openScanner(); };
+$('kindFile').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f && refGate()) { partsReset(); state.mode = 'check'; openFile(f, true); } };
 
 // ---------- customers & reminders ----------
 async function openCustomers() {
@@ -346,16 +362,20 @@ async function refreshHome() {
 }
 
 // ---------- camera ----------
-$('checkBtn').onclick = () => { state.target = null; show('who'); };
+$('checkBtn').onclick = () => { state.target = null; partsReset(); show('who'); };
 $('learnBtn').onclick = () => startCapture('learn');
 $('learnAgain').onclick = () => startCapture('learn');
 $('retakeBtn').onclick = () => startCapture(state.mode, true);
 
+/** Before a check: the reference text should be confirmed (the sofer may open it, or go on anyway). */
+function refGate() {
+  if (state.refConfirmed) return true;
+  if (!confirm(T('The reference text has not been confirmed yet. Open it now?\n(Press Cancel to continue anyway.)', 'נוסח המזוזה עוד לא אושר. לפתוח אותו עכשיו?\n(לחץ ביטול כדי להמשיך בכל זאת.)'))) return true;
+  show('reference'); return false;
+}
 async function startCapture(mode, keepTarget = false) {
   if (!keepTarget) state.target = null;
-  if (!state.refConfirmed) {
-    if (!confirm(T('The reference text has not been confirmed yet. Open it now?\n(Press Cancel to continue anyway.)', 'נוסח המזוזה עוד לא אושר. לפתוח אותו עכשיו?\n(לחץ ביטול כדי להמשיך בכל זאת.)'))) { /* continue */ } else { show('reference'); return; }
-  }
+  if (!refGate()) return;
   state.mode = mode;
   show('camera'); showPartsCam();
   $('title').textContent = mode === 'learn' ? T('Learn: take a photo', 'למידה: צלם') : T('Check: take a photo', 'בדיקה: צלם');
@@ -3634,7 +3654,7 @@ $('partsShootBtn').onclick = async () => {
 };
 $('partsCancel').onclick = async () => { partsReset(); autoShoot = (await db.get('autoShoot')) ?? true; showAuto(); showPartsCam(); };
 $('partsJoin').onclick = () => { stopCamera(); joinParts(); };
-$('partsHomeBtn').onclick = () => { partsReset(); parts.on = true; state.target = null; show('who'); };
+$('partsHomeBtn').onclick = () => { partsReset(); parts.on = true; startCapture('check', true); };
 $('partsMore').onclick = () => { parts.joined = null; startCapture(state.mode, true); };
 $('partsRestart').onclick = () => { parts.list = []; parts.replace = -1; parts.joined = null; startCapture(state.mode, true); };
 $('partsOk').onclick = () => { const c = parts.joined; if (!c) return; partsReset(); process(c); };

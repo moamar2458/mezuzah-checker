@@ -41,9 +41,6 @@
     <div id="backupNote" class="note warn" hidden></div>
     <button class="hero" id="checkBtn" type="button"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3v12H4z"/><circle cx="12" cy="13" r="4"/></svg><span><b>בדיקת מזוזה</b><small>צילום, סריקה או קובץ</small></span></button>
     <div class="tiles">
-      <button class="tile" id="partsHomeBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="1"/><path d="M5 9h14M5 15h14" stroke-dasharray="2 2"/></svg><span class="t-title">צילום בחלקים</span><span class="t-sub">3–4 תמונות שמתחברות לאחת</span></button>
-      <button class="tile" id="spotFixBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5M11 8v6M8 11h6"/></svg><span class="t-title">בדיקה נקודתית</span><span class="t-sub">לפני ואחרי תיקון</span></button>
-      <button class="tile" id="lightBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg><span class="t-title">בדיקה מול אור</span><span class="t-sub">חורים וסדקים</span></button>
       <button class="tile" data-go="library" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z"/></svg><span class="t-title">ספרייה ובינה</span><span class="t-sub">אותיות וכללים</span></button>
       <button class="tile" data-go="jobs" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg><span class="t-title">עבודות <span id="jobCount" class="badge" hidden>0</span></span><span class="t-sub">מזוזות שאצלי</span></button>
       <button class="tile" data-go="customers" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/></svg><span class="t-title">לקוחות ותזכורות <span id="dueCount" class="badge" hidden>0</span></span><span class="t-sub">כרטיסים ומועדים</span></button>
@@ -66,6 +63,7 @@
 
   <!-- WHO IS THE CHECK FOR -->
   <section id="who" class="screen" hidden>
+    <button id="whoSkip" class="big who-skip" type="button" data-he="בדיקה בלי לקוח">Check without a customer</button>
     <label class="field">Customer
       <input id="custSearch" placeholder="Type a name to search or add" autocomplete="off"></label>
     <ul id="custPick" class="pick-list"></ul>
@@ -80,8 +78,23 @@
       <div id="roomChips" class="chips"></div>
       <input id="roomMark" placeholder="סימן זיהוי (לא חובה), למשל: בית מזוזה כסוף" autocomplete="off">
     </div>
-    <button id="whoGo" class="big primary" hidden>📷 Take the photo</button>
-    <button id="whoSkip" class="link small">Check without a customer</button>
+    <button id="whoGo" class="big primary" hidden data-he="📷 צלם">📷 Take the photo</button>
+  </section>
+
+  <!-- WHICH CHECK -->
+  <section id="kind" class="screen" hidden>
+    <p id="kindFor" class="small kind-for"></p>
+    <button class="hero" id="kindCheck" type="button" aria-expanded="false"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3v12H4z"/><circle cx="12" cy="13" r="4"/></svg><span><b data-he="בדיקת מזוזה">Mezuzah check</b><small data-he="סורק, העלאת קובץ או צילום">Scanner, upload a file or take a photo</small></span></button>
+    <div id="kindSrc" class="kind-src" hidden>
+      <button id="kindScan" class="big" type="button" data-he="🖨 סורק">🖨 Scanner</button>
+      <label class="big file-btn"><span data-he="⬆ העלאת קובץ">⬆ Upload a file</span><input id="kindFile" type="file" accept="image/*,application/pdf,.pdf,.heic,.heif,.tif,.tiff,.bmp,.gif,.webp" hidden></label>
+      <button id="kindPhoto" class="big primary" type="button" data-he="📷 צילום">📷 Take a photo</button>
+    </div>
+    <div class="tiles kind-tiles">
+      <button class="tile" id="partsHomeBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="1"/><path d="M5 9h14M5 15h14" stroke-dasharray="2 2"/></svg><span class="t-title" data-he="צילום בחלקים">Photograph in parts</span><span class="t-sub" data-he="3–4 תמונות שמתחברות לאחת">3–4 photos joined into one</span></button>
+      <button class="tile" id="spotFixBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5M11 8v6M8 11h6"/></svg><span class="t-title" data-he="בדיקה נקודתית">Spot check</span><span class="t-sub" data-he="לפני ואחרי תיקון">Before and after a fix</span></button>
+      <button class="tile" id="lightBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg><span class="t-title" data-he="בדיקה מול האור">Light-through check</span><span class="t-sub" data-he="חורים וסדקים">Holes and cracks</span></button>
+    </div>
   </section>
 
   <!-- CUSTOMERS -->
