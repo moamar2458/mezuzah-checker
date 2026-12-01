@@ -1,5 +1,6 @@
 // Main screen logic of the phone app.
 import * as db from './db.js';
+import './panzoom.js';
 import { Camera } from './camera.js';
 import { MEZUZAH_TEXT, referenceStats, LETTERS, LETTER_NAMES } from './reference.js';
 import { scanHelperStatus, helperRequest, helperSpeech } from './scanhelper.js';
@@ -17,7 +18,7 @@ import { VERDICTS, certificateHTML, CERT_CSS, printCertificate, checkSummaryText
 import { queueResult, queueMarks, pcRequest } from './sync.js';
 import { parseReference } from './reference.js';
 import { b64ToU8, u8ToB64 } from './library.js';
-import { T, dateStr, dateTimeStr, translatePage, getLang } from './i18n.js';
+import { T, dateStr, dateTimeStr, translatePage, getLang, watchFinals } from './i18n.js';
 import { HE_APP } from './lang-he.js';
 import { STYLES, buildPrototypes, styleName } from './styles.js';
 import { suggestLevel, LEVELS } from './level.js';
@@ -41,6 +42,7 @@ import { partProblem, fixLooksGood, whatChanged, sameHand, teachStudent } from '
 import { updateRule, forgetKey, mergeRules } from './ai-local.js';
 import { plainDate, hebDate } from './i18n.js';
 translatePage(HE_APP);
+watchFinals();
 
 
 const $ = (id) => document.getElementById(id);
@@ -1280,6 +1282,17 @@ window.addEventListener('pointermove', (e) => {
 const endPan = () => { if (!panDrag) return; panDrag = null; $('canvasWrap').classList.remove('dragging'); setTimeout(() => { panMoved = false; }, 0); };
 window.addEventListener('pointerup', endPan); window.addEventListener('pointercancel', endPan);
 $('canvasWrap').addEventListener('dragstart', (e) => e.preventDefault());
+// the mouse wheel zooms the report picture in and out, around the point under the mouse
+$('canvasWrap').addEventListener('wheel', (e) => {
+  if (e.ctrlKey) return;
+  e.preventDefault();
+  const wrap = $('canvasWrap'), cv = $('reportCanvas'), r = cv.getBoundingClientRect();
+  const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+  const mx = e.clientX - wrap.getBoundingClientRect().left, my = e.clientY - wrap.getBoundingClientRect().top;
+  const step = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+  setZoom(zoom * Math.exp(-step * 0.002));
+  wrap.scrollLeft = fx * cv.clientWidth - mx; wrap.scrollTop = fy * cv.clientHeight - my;
+}, { passive: false });
 $('zoomIn').onclick = () => setZoom(zoom * 1.5);
 $('zoomOut').onclick = () => setZoom(zoom / 1.5);
 $('showBoxes').onchange = () => current && drawReport(current);
@@ -1384,6 +1397,7 @@ function drawSpot() {
   { const cm = 3 * spot.size, txt = cm < 1 ? [`${Math.round(cm * 10)} mm`, `${Math.round(cm * 10)} מ״מ`] : [`${Math.round(cm * 10) / 10} cm`, `${Math.round(cm * 10) / 10} ס״מ`]; $('spotScale').textContent = T(`≈ ${txt[0]} of the klaf`, `≈ ${txt[1]} מהקלף`); }
   if (spot.marks) paintSpotMarks(ctx, res.issues, spot.k, toC, k, S);
   spot.k2 = k / S * cv.clientWidth; // screen pixels per report pixel (for dragging)
+  spot.cx = px; spot.cy = py; // the report point in the middle of the box (for tapping another circle)
   cv.classList.add('can-drag');
 }
 // drag the big zoom with the mouse or a finger, to look around the place
@@ -1401,7 +1415,29 @@ $('spotCanvas').addEventListener('pointermove', (e) => {
   if (!spotDrag.raf) spotDrag.raf = requestAnimationFrame(() => { if (spotDrag) spotDrag.raf = 0; drawSpot(); });
 });
 const endSpotDrag = () => { spotDrag = null; $('spotCanvas').classList.remove('dragging'); };
-$('spotCanvas').addEventListener('pointerup', endSpotDrag); $('spotCanvas').addEventListener('pointercancel', endSpotDrag);
+/** Another place's circle seen inside the big zoom (or -1) at a tap. */
+function spotIssueAt(e) {
+  if (!spot.marks || !spot.k2 || !current) return -1;
+  const r = $('spotCanvas').getBoundingClientRect();
+  const x = spot.cx + (e.clientX - r.left - r.width / 2) / spot.k2, y = spot.cy + (e.clientY - r.top - r.height / 2) / spot.k2;
+  const tol = 16 / spot.k2; // a finger's width, in report pixels
+  let best = -1, bd = Infinity;
+  current.issues.forEach((is, i) => {
+    if (i === spot.k || !inCat(is)) return;
+    const c = Math.hypot(x - is.x, y - is.y);
+    const d = Math.min(c < is.r ? 0 : c - is.r, Math.hypot(x - (is.px ?? is.x), y - (is.py ?? is.y)));
+    if (d < tol && d < bd) { bd = d; best = i; }
+  });
+  return best;
+}
+$('spotCanvas').addEventListener('pointerup', (e) => {
+  const d = spotDrag; endSpotDrag();
+  if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) return; // a drag, not a tap
+  const k = spotIssueAt(e);
+  if (k >= 0) jumpSpot(k);
+});
+$('spotCanvas').addEventListener('pointermove', (e) => { if (!spotDrag && e.pointerType === 'mouse') $('spotCanvas').classList.toggle('on-mark', spotIssueAt(e) >= 0); });
+$('spotCanvas').addEventListener('pointercancel', endSpotDrag);
 /** Paint the photo around (px, py) of the report picture onto a square canvas of S pixels that shows `side` report pixels. */
 function paintAround(ctx, S, res, px, py, side) {
   const lh = res.letterH || (res.quality && res.quality.letterHeightPx) || 40;
@@ -1512,7 +1548,11 @@ $('spotMarks').onclick = () => { spot.marks = !spot.marks; drawSpot(); };
 function stepSpot(dir) {
   const ids = shownIdx(), at = ids.indexOf(spot.k), j = at + dir;
   if (at < 0 || j < 0 || j >= ids.length) return;
-  spot.k = ids[j]; spot.dx = spot.dy = 0; selK = spot.k; markPos(spot.k);
+  jumpSpot(ids[j]);
+}
+/** Show another place in the big zoom (keeps the zoom size). */
+function jumpSpot(k) {
+  spot.k = k; spot.dx = spot.dy = 0; selK = spot.k; markPos(spot.k);
   drawReport(current, spot.k);
   for (const [i, li] of [...$('issueList').children].entries()) li.classList.toggle('sel', i === spot.k);
   drawSpot();
@@ -1586,7 +1626,7 @@ async function openReview() {
   for (const it of reviewItems) {
     const cell = document.createElement('div'); cell.className = 'cell';
     const cv = document.createElement('canvas'); drawCrop(cv, it.view); cell.appendChild(cv);
-    const g = document.createElement('span'); g.className = 'guess'; g.textContent = it.guess || '?'; cell.appendChild(g);
+    const g = document.createElement('span'); g.className = 'guess'; g.textContent = it.guess || '?'; if (/[ךםןףץ]/.test(it.guess || '')) g.classList.add('fin'); cell.appendChild(g);
     const ag = document.createElement('span'); ag.className = 'ai-guess'; cell.appendChild(ag); showAiGuess(cell, it);
     cell._it = it;
     cell.onclick = () => selectReview(it, cell);
@@ -1947,6 +1987,15 @@ $('loadModel').onchange = async (e) => {
   openLibrary();
 };
 $('removeModel').onclick = async () => { if (!confirm(T('Remove the AI model from this phone?', 'להסיר את מודל הבינה מהטלפון?'))) return; state.modelJson = null; await db.set('model', null); openLibrary(); };
+$('resetAll').onclick = async () => {
+  if (!confirm(T('Are you sure? This erases EVERYTHING saved on this device (letter library, learned letters, Qwen\'s rules, checks, customers, settings) and the app starts from zero. This cannot be undone.',
+    'האם אתה בטוח? זה ימחק את כל מה שנשמר במכשיר הזה (ספריית האותיות, האותיות שנלמדו, הכללים של Qwen, הבדיקות, הלקוחות, ההגדרות) והאפליקציה תתחיל מאפס. אי אפשר לבטל.'))) return;
+  $('resetAll').disabled = true; $('resetAll').textContent = T('Erasing…', 'מוחק…');
+  let keepLang = null;
+  try { keepLang = localStorage.getItem('lang'); localStorage.clear(); sessionStorage.clear(); if (keepLang) localStorage.setItem('lang', keepLang); } catch { /* ignore */ }
+  await db.eraseEverything();
+  location.href = location.pathname;
+};
 $('clearLib').onclick = async () => { if (!confirm(T('Delete ALL letters in the library? This cannot be undone.', 'למחוק את כל האותיות בספרייה? אי אפשר לבטל.'))) return; await db.clear('samples'); openLibrary(); };
 $('clearBad').onclick = async () => { if (!confirm(T('Delete all the bad-cut examples? The app will stop catching such pieces by itself.', 'למחוק את כל הדוגמאות של חיתוך שגוי? האפליקציה תפסיק לזהות חלקים כאלה לבד.'))) return; await clearBadCuts(); openLibrary(); };
 $('clearReview').onclick = async () => { if (!confirm(T('Delete all letters waiting for review?', 'למחוק את כל האותיות שממתינות לבדיקה?'))) return; await db.clear('review'); openLibrary(); };

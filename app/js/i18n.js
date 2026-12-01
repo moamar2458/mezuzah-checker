@@ -62,3 +62,19 @@ export function translatePage(dict, buttonParent = document.querySelector('heade
   }
   if (dict[document.title]) document.title = dict[document.title];
 }
+
+// ---------- final letters: a lone ך ם ן ף ץ is written "ך סופית", so it is clear the app means the final letter ----------
+const HEB = '\\u0591-\\u05BD\\u05BF-\\u05C7\\u05D0-\\u05EA\\u05F3\\u05F4';
+const FINAL_RE = new RegExp(`(^|[^${HEB}])([ךםןףץ])(?![${HEB}]|\\s*סופית)`, 'g');
+/** "אמורה להיות ך" → "אמורה להיות ך סופית" (words that end in a final letter are left as they are). */
+export const finals = (s) => (lang === 'he' && s && /[ךםןףץ]/.test(s) ? String(s).replace(FINAL_RE, '$1$2 סופית') : s);
+/** Keep doing it for every text the page shows (also Qwen's answers and texts saved earlier). Not inside .no-finals. */
+export function watchFinals(root = document.body) {
+  if (lang !== 'he' || typeof MutationObserver === 'undefined') return;
+  const skip = (n) => { const p = n.parentElement; return !p || p.closest('.no-finals, script, style, textarea'); };
+  const fix = (n) => { if (n.nodeType === 3 && !skip(n)) { const v = finals(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v; } };
+  const walk = (el) => { if (el.nodeType === 3) return fix(el); if (el.nodeType !== 1) return; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); while (w.nextNode()) fix(w.currentNode); };
+  walk(root);
+  new MutationObserver((list) => { for (const m of list) { if (m.type === 'characterData') fix(m.target); else m.addedNodes.forEach(walk); } })
+    .observe(root, { subtree: true, childList: true, characterData: true });
+}

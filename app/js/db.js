@@ -74,3 +74,15 @@ export async function labelCounts() {
 
 export async function byIndex(name, index, key) { return done((await store(name)).index(index).getAll(key)); }
 export async function getOne(name, key) { return done((await store(name)).get(key)); }
+
+/** Erase everything this app saved on the device (all its databases) – for "start from zero". */
+export async function eraseEverything() {
+  if (dbp) { try { (await dbp).close(); } catch { /* ignore */ } dbp = null; }
+  let names = [DB_NAME, 'tensorflowjs'];
+  try { if (indexedDB.databases) names = [...new Set([...names, ...(await indexedDB.databases()).map((d) => d.name).filter(Boolean)])]; } catch { /* older browsers */ }
+  await Promise.all(names.map((n) => new Promise((res) => {
+    const r = indexedDB.deleteDatabase(n);
+    r.onsuccess = r.onerror = () => res();
+    r.onblocked = () => setTimeout(res, 400); // another part of the app still has it open: it is deleted when the page reloads
+  })));
+}

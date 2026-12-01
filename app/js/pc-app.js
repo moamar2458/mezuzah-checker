@@ -3,11 +3,13 @@ import { LETTERS } from './reference.js';
 import { paintIssues } from './report.js';
 import { nextDue, dueState, calendarFile } from './customers.js';
 import { VERDICTS, certificateHTML, CERT_CSS, printCertificate } from './certificate.js';
-import { T, dateStr, dateTimeStr, translatePage } from './i18n.js';
+import { T, dateStr, dateTimeStr, translatePage, watchFinals } from './i18n.js';
+import './panzoom.js';
 import { HE_PC } from './lang-he.js';
 import { styleName, STYLES } from './styles.js';
 import { LEVELS } from './level.js';
 translatePage(HE_PC);
+watchFinals();
 { const st = document.createElement('style'); st.textContent = CERT_CSS; document.head.appendChild(st); }
 
 const $ = (id) => document.getElementById(id);

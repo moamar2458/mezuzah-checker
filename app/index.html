@@ -399,7 +399,7 @@
       <div class="small">Tap the letter picture to see it big and mark places on it.</div>
       <div class="small" data-he="&quot;לא אות / חיתוך שגוי&quot; נשמר כדוגמה: האפליקציה לומדת לזהות חלקים כאלה לבד ומבקשת לצלם שוב, במקום לשלוח אותם לכאן.">"Not a letter / bad cut" is kept as an example: the app learns to catch such pieces by itself and asks to retake, instead of sending them here.</div>
       <div class="small">Or choose the right letter:</div>
-      <div id="letterKeys" class="letter-keys"></div>
+      <div id="letterKeys" class="letter-keys no-finals"></div>
     </div>
     <div id="klafBox" class="zoom-box" hidden role="dialog" aria-modal="true" aria-labelledby="klafTitle">
       <div class="zoom-card klaf-card">
@@ -501,6 +501,9 @@
       <button id="clearLib" class="danger">Delete all library letters</button>
       <button id="clearReview" class="danger">Delete all unsure letters</button>
     </details>
+    <h3 data-he="התחלה מחדש">Start again</h3>
+    <p class="small" data-he="מוחק את <b>כל</b> מה שנשמר במכשיר הזה: ספריית האותיות, האותיות שהאפליקציה למדה, הכללים של Qwen, הבדיקות, הלקוחות, ההגדרות והחיבור למחשב – והאפליקציה מתחילה מאפס. אי אפשר לבטל.">Erases <b>everything</b> saved on this device: the letter library, the learned letters, Qwen's rules, the checks, the customers, the settings and the PC pairing – and the app starts from zero. This cannot be undone.</p>
+    <div class="row"><button id="resetAll" class="danger" type="button" data-he="🗑 איפוס – למחוק הכול ולהתחיל מאפס">🗑 Reset – erase everything and start from zero</button></div>
   </section>
 
   <!-- REFERENCE -->

@@ -63,7 +63,8 @@ export function ask({ text, images = [], schema = null, max = 200, now = false, 
     line.push({ now, resolve, reject, run: async () => {
       const s = await aiSettings();
       const msgs = [];
-      if (system) msgs.push({ role: 'system', content: system });
+      const FIN = 'כשאתה מזכיר אות סופית (ך ם ן ף ץ) בפני עצמה, כתוב אחריה "סופית", למשל "ך סופית".';
+      msgs.push({ role: 'system', content: system ? `${system}\n${FIN}` : FIN });
       msgs.push({ role: 'user', content: text, ...(images.filter(Boolean).length ? { images: images.filter(Boolean) } : {}) });
       const body = { model: s.model, stream: false, think: false, keep_alive: '10m', options: { temperature: 0.2, num_predict: max, num_ctx: NUM_CTX }, messages: msgs, ...(schema ? { format: schema } : {}) };
       const r = await ollama('/api/chat', body, timeout);

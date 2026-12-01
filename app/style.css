@@ -71,6 +71,7 @@ button.link { border: 0; background: none; text-decoration: underline; padding: 
 .review-grid .cell.sel { border-color: var(--red); }
 .review-grid canvas { width: 100%; display: block; image-rendering: pixelated; }
 .review-grid .guess { position: absolute; right: 2px; bottom: 0; font-size: 16px; color: #0050b0; font-weight: 700; }
+.review-grid .guess.fin { font-size: 12px; background: rgba(255,255,255,.85); border-radius: 4px; padding: 0 2px; white-space: nowrap; }
 .review-panel { position: sticky; bottom: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-top: 12px; box-shadow: 0 -4px 16px rgba(0,0,0,.15); }
 .review-head { display: flex; gap: 12px; align-items: center; }
 .review-head > div { display: flex; flex-direction: column; gap: 6px; flex: 1; }
@@ -219,6 +220,7 @@ body.no-scroll { overflow: hidden; }
 .canvas-wrap.dragging, .canvas-wrap.dragging #reportCanvas { cursor: grabbing; user-select: none; }
 .spot-canvas.can-drag { cursor: grab; }
 .spot-canvas.dragging { cursor: grabbing; }
+.spot-canvas.on-mark { cursor: pointer; }
 .app-ver { text-align: center; font-size: 12px; opacity: .6; margin: 16px 0 4px; }
 
 #whyBox textarea { width: 100%; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: inherit; box-sizing: border-box; }
@@ -538,3 +540,7 @@ body[data-screen="camera"] .cam-buttons { flex: none; flex-wrap: nowrap; gap: 4p
 #zoomLbl { min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; }
 #probPos { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
 .boxes-row { display: inline-flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+/* 1.0.10: every picture zooms with the mouse wheel and moves by dragging */
+canvas.pz-on, img.pz-on { cursor: grab; position: relative; z-index: 1; }
+canvas.pz-drag, img.pz-drag { cursor: grabbing; user-select: none; }
+#zoomCanvas.pz-on, #frameCanvas.pz-on { cursor: crosshair; }
