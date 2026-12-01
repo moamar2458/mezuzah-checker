@@ -57,7 +57,7 @@ install_scanner() {
     echo "   ✓ הקול העברי מוכן / the Hebrew voice is ready – a test sentence:"
     T="$DIR/voice/test.wav"
     curl -s -m 90 -H "Origin: $ORIGINS" -H "Content-Type: application/json" -d '{"text":"שלום. זו בדיקת הקול של בודק המזוזות. מקום שלוש מתוך שתים עשרה: שורה שתיים, האות ה, במילה והיו."}' -o "$T" http://127.0.0.1:$SCAN_PORT/speak
-    (command -v paplay >/dev/null && paplay "$T") || (command -v aplay >/dev/null && aplay -q "$T") || true
+    (command -v pw-play >/dev/null && pw-play "$T") || (command -v paplay >/dev/null && paplay "$T") || (command -v aplay >/dev/null && aplay -q "$T") || true
   else echo "   ! the Hebrew voice is not ready (the read-out uses the browser's voice)"; fi
   echo "   מחפש סורקים… / looking for scanners…"
   LIST=$(curl -s -m 60 -H "Origin: $ORIGINS" "http://127.0.0.1:$SCAN_PORT/scanners?fresh=1")

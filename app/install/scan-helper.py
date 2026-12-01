@@ -42,8 +42,144 @@ def load_voice():
     return _voice['obj']
 
 
+# ---------- Hebrew pronunciation ----------
+# Piper's Hebrew reading (renikud) is good for most words, but it drops numbers and the word "לא", reads a single
+# letter as nothing, and puts the stress in the wrong place in some words the read-out says all the time
+# ("כשר" as kesar, "פסול" as pesol, "מקום" as makom with the stress on ma). The app's own words get a fixed
+# pronunciation here (stressed IPA, like renikud's); every other word is read by Piper itself.
+SAY = {
+    'מקום': 'makˈom', 'המקום': 'hamakˈom', 'מקומות': 'mekomˈot', 'מתוך': 'mitˈoχ', 'שורה': 'ʃuʁˈa', 'בשורה': 'baʃuʁˈa',
+    'אות': 'ʔˈot', 'האות': 'haʔˈot', 'באות': 'baʔˈot', 'אותיות': 'ʔotijˈot', 'מילה': 'milˈa', 'במילה': 'bemilˈa',
+    'המילה': 'hamilˈa', 'המילים': 'hamilˈim', 'כשר': 'kaʃˈeʁ', 'כשרה': 'kʃeʁˈa', 'פסול': 'pasˈul', 'פסולה': 'psulˈa',
+    'הידור': 'hidˈuʁ', 'בעיית': 'beajˈat', 'בעיה': 'beajˈa', 'לא': 'lˈo', 'כן': 'kˈen', 'ענית': 'anˈita',
+    'אמרת': 'amˈaʁta', 'כבר': 'kvˈaʁ', 'הבא': 'habˈa', 'הבאה': 'habaʔˈa', 'הקודם': 'hakodˈem', 'גדול': 'gadˈol',
+    'מדי': 'midˈaj', 'רווח': 'ʁˈevaχ', 'להיות': 'lihjˈot', 'נראית': 'niʁʔˈet', 'נראה': 'niʁʔˈe', 'אמורה': 'amuʁˈa',
+    'האחרון': 'haʔaχaʁˈon', 'שמע': 'ʃemˈa', 'עצור': 'ʔatsˈoʁ', 'שוב': 'ʃˈuv', 'לבדוק': 'livdˈok', 'נוגעת': 'nogˈaʔat', 'סימן': 'simˈan', 'עודף': 'ʔodˈef', 'עודפת': 'ʔodˈefet', 'חסרה': 'χaseʁˈa', 'שליד': 'ʃelejˈad', 'השם': 'haʃˈem', 'חזור': 'χazˈoʁ', 'סופית': 'sofˈit',
+    'הא': 'hˈe', 'אלף': 'ʔˈalef', 'בית': 'bˈet', 'גימל': 'gˈimel', 'דלת': 'dˈalet', 'וו': 'vˈav', 'זין': 'zˈajin',
+    'חית': 'χˈet', 'טית': 'tˈet', 'יוד': 'jˈud', 'כף': 'kˈaf', 'למד': 'lˈamed', 'מם': 'mˈem', 'נון': 'nˈun',
+    'סמך': 'sˈameχ', 'עין': 'ʔˈajin', 'פא': 'pˈe', 'צדי': 'tsˈadi', 'קוף': 'kˈuf', 'ריש': 'ʁˈejʃ', 'שין': 'ʃˈin', 'תו': 'tˈav',
+}
+# every word of the mezuzah, as it is read (the read-out says "in the word ..."); the Names are said as one says them
+# when not praying: "השם", "אלוקינו"
+MEZUZAH = {
+    'שמע': 'ʃemˈa', 'ישראל': 'jisʁaʔˈel', 'יהוה': 'haʃˈem', 'אלהינו': 'elokˈenu', 'אחד': 'eχˈad', 'ואהבת': 'veʔahavtˈa',
+    'את': 'ʔˈet', 'אלהיך': 'elokˈeχa', 'בכל': 'beχˈol', 'לבבך': 'levavχˈa', 'ובכל': 'uveχˈol', 'נפשך': 'nafʃeχˈa',
+    'מאדך': 'meʔodˈeχa', 'והיו': 'vehajˈu', 'הדברים': 'hadevaʁˈim', 'האלה': 'haʔˈele', 'אשר': 'aʃˈeʁ', 'אנכי': 'ʔanoχˈi',
+    'מצוך': 'metsavˈeχa', 'היום': 'hajˈom', 'על': 'ʔˈal', 'ושננתם': 'veʃinantˈam', 'לבניך': 'levanˈeχa',
+    'ודברת': 'vedibaʁtˈa', 'בם': 'bˈam', 'בשבתך': 'beʃivteχˈa', 'בביתך': 'bevetˈeχa', 'ובלכתך': 'uveleχteχˈa',
+    'בדרך': 'vadˈeʁeχ', 'ובשכבך': 'uveʃoχbeχˈa', 'ובקומך': 'uvekumˈeχa', 'וקשרתם': 'ukʃaʁtˈam', 'לאות': 'leʔˈot',
+    'ידך': 'jadˈeχa', 'לטטפת': 'letotafˈot', 'בין': 'bˈejn', 'עיניך': 'ʔenˈeχa', 'וכתבתם': 'uχtavtˈam',
+    'מזזות': 'mezuzˈot', 'ביתך': 'betˈeχa', 'ובשעריך': 'uviʃʔaʁˈeχa', 'והיה': 'vehajˈa', 'אם': 'ʔˈim',
+    'תשמעו': 'tiʃmeʔˈu', 'אל': 'ʔˈel', 'מצותי': 'mitsvotˈaj', 'מצוה': 'metsavˈe', 'אתכם': 'ʔetχˈem',
+    'לאהבה': 'leʔahavˈa', 'אלהיכם': 'elokeχˈem', 'ולעבדו': 'ulʔovdˈo', 'לבבכם': 'levavχˈem', 'נפשכם': 'nafʃeχˈem',
+    'ונתתי': 'venatatˈi', 'מטר': 'metˈaʁ', 'ארצכם': 'aʁtseχˈem', 'בעתו': 'beʔitˈo', 'יורה': 'jˈoʁe',
+    'ומלקוש': 'umalkˈoʃ', 'ואספת': 'veʔasaftˈa', 'דגנך': 'deganˈeχa', 'ותירשך': 'vetiʁoʃχˈa', 'ויצהרך': 'vejitshaʁˈeχa',
+    'עשב': 'ʔˈesev', 'בשדך': 'besadˈeχa', 'לבהמתך': 'livhemtˈeχa', 'ואכלת': 'veʔaχaltˈa', 'ושבעת': 'vesavaʔtˈa',
+    'השמרו': 'hiʃamʁˈu', 'לכם': 'laχˈem', 'פן': 'pˈen', 'יפתה': 'jiftˈe', 'וסרתם': 'vesaʁtˈem', 'ועבדתם': 'vaʔavadtˈem',
+    'אלהים': 'elokˈim', 'אחרים': 'ʔaχeʁˈim', 'והשתחויתם': 'vehiʃtaχavitˈem', 'להם': 'lahˈem', 'וחרה': 'veχaʁˈa',
+    'אף': 'ʔˈaf', 'בכם': 'baχˈem', 'ועצר': 'veʔatsˈaʁ', 'השמים': 'haʃamˈajim', 'ולא': 'velˈo', 'יהיה': 'jihjˈe',
+    'והאדמה': 'vehaʔadamˈa', 'לא': 'lˈo', 'תתן': 'titˈen', 'יבולה': 'jevulˈa', 'ואבדתם': 'vaʔavadtˈem',
+    'מהרה': 'meheʁˈa', 'מעל': 'meʔˈal', 'הארץ': 'haʔˈaʁets', 'הטבה': 'hatovˈa', 'נתן': 'notˈen', 'ושמתם': 'vesamtˈem',
+    'דברי': 'devaʁˈaj', 'אלה': 'ʔˈele', 'ועל': 'veʔˈal', 'אתם': 'ʔotˈam', 'ידכם': 'jedχˈem', 'לטוטפת': 'letotafˈot',
+    'עיניכם': 'ʔenejχˈem', 'ולמדתם': 'velimadtˈem', 'בניכם': 'bneχˈem', 'לדבר': 'ledabˈeʁ', 'מזוזות': 'mezuzˈot',
+    'למען': 'lemˈaʔan', 'ירבו': 'jiʁbˈu', 'ימיכם': 'jemeχˈem', 'וימי': 'vimˈe', 'האדמה': 'haʔadamˈa', 'נשבע': 'niʃbˈa',
+    'לאבתיכם': 'laʔavotejχˈem', 'לתת': 'latˈet', 'כימי': 'kimˈe',
+}
+SAY = {**MEZUZAH, **SAY}  # the app's own words first (e.g. "לא", "שמע" are the same in both)
+LETTER_NAME = {'א': 'אלף', 'ב': 'בית', 'ג': 'גימל', 'ד': 'דלת', 'ה': 'הא', 'ו': 'וו', 'ז': 'זין', 'ח': 'חית', 'ט': 'טית',
+               'י': 'יוד', 'כ': 'כף', 'ך': 'כף סופית', 'ל': 'למד', 'מ': 'מם', 'ם': 'מם סופית', 'נ': 'נון', 'ן': 'נון סופית',
+               'ס': 'סמך', 'ע': 'עין', 'פ': 'פא', 'ף': 'פא סופית', 'צ': 'צדי', 'ץ': 'צדי סופית', 'ק': 'קוף', 'ר': 'ריש',
+               'ש': 'שין', 'ת': 'תו'}
+UNITS = ['', 'ˈaχat', 'ʃtˈajim', 'ʃalˈoʃ', 'ʔaʁbˈa', 'χamˈeʃ', 'ʃˈeʃ', 'ʃˈeva', 'ʃmonˈe', 'tˈeʃa']
+TEENS = ['ˈeseʁ', 'ʔaχˈat esʁˈe', 'ʃtˈejm esʁˈe', 'ʃlˈoʃ esʁˈe', 'ʔaʁbˈa esʁˈe', 'χamˈeʃ esʁˈe', 'ʃˈeʃ esʁˈe',
+         'ʃvˈa esʁˈe', 'ʃmonˈe esʁˈe', 'tʃˈa esʁˈe']
+TENS = ['', '', 'esʁˈim', 'ʃloʃˈim', 'ʔaʁbaʔˈim', 'χamiʃˈim', 'ʃiʃˈim', 'ʃivʔˈim', 'ʃmonˈim', 'tiʃʔˈim']
+HUNDREDS = ['', 'meʔˈa', 'matˈajim', 'ʃlˈoʃ meʔˈot', 'ʔaʁbˈa meʔˈot', 'χamˈeʃ meʔˈot', 'ʃˈeʃ meʔˈot', 'ʃvˈa meʔˈot',
+            'ʃmonˈe meʔˈot', 'tʃˈa meʔˈot']
+
+
+def and_(ipa):  # "and" before the last part of a number: ve-, but u- before sh-/b-/m-/p- sounds
+    return ('u' if ipa.lstrip('ˈ')[:1] in 'ʃbmp' else 've') + ipa
+
+
+def number_ipa(n):
+    if n == 0:
+        return 'ˈefes'
+    if n >= 1000:
+        return ' '.join(number_ipa(int(d)) for d in str(n))  # long numbers: digit by digit
+    h, rest = divmod(n, 100)
+    parts = [HUNDREDS[h]] if h else []
+    if rest:
+        if rest < 10:
+            r = UNITS[rest]
+        elif rest < 20:
+            r = TEENS[rest - 10]
+        else:
+            t, u = divmod(rest, 10)
+            r = TENS[t] + (' ' + and_(UNITS[u]) if u else '')
+        parts.append(and_(r) if h and (rest < 10 or rest % 10 == 0 or rest < 20) else r)
+    return ' '.join(parts)
+
+
+def clause_ipa(v, words):
+    """One clause (up to a comma): Piper reads it whole (the context helps it), then our fixed words are put in place."""
+    plain = ['אחת' if w.isdigit() else w for w in words]  # a stand-in, so every word keeps its place
+    try:
+        toks = ' '.join(''.join(p) for p in v.phonemize(' '.join(plain))).split(' ')
+    except Exception:
+        toks = []
+    if len(toks) != len(words):  # could not line the words up: read word by word
+        toks = []
+        for w in plain:
+            try:
+                toks.append(' '.join(''.join(p) for p in v.phonemize(w)).strip())
+            except Exception:
+                toks.append('')
+    out = []
+    for w, t in zip(words, toks):
+        if w.isdigit():
+            out.append(number_ipa(int(w)))
+        elif w in SAY:
+            out.append(SAY[w])
+        elif t:
+            out.append(t)
+    return ' '.join(out)
+
+
+def text_to_sentences(v, text):
+    """The text as sentences of phonemes (stressed IPA), with ',' and '.' kept for the pauses."""
+    text = re.sub(r'[֑-ׇ]', '', text)  # nikud and cantillation marks
+    text = text.replace('״', '').replace('׳', '').replace('"', ' ').replace('–', ',').replace('—', ',')
+    sentences, clauses, words = [], [], []
+
+    def end_clause():
+        if words:
+            c = clause_ipa(v, words)
+            if c:
+                clauses.append(c)
+            words.clear()
+
+    for tok in re.findall(r'\d+|[א-ת]+|[A-Za-z]+|[.,!?;:]', text):
+        if tok in '.!?':
+            end_clause()
+            if clauses:
+                sentences.append(', '.join(clauses) + tok)
+            clauses.clear()
+        elif tok in ',;:':
+            end_clause()
+        elif len(tok) == 1 and tok in LETTER_NAME:
+            words.extend(LETTER_NAME[tok].split())
+        else:
+            words.append(tok)
+    end_clause()
+    if clauses:
+        sentences.append(', '.join(clauses) + '.')
+    return sentences
+
+
 def speak(text, rate=1.0):
     import io, wave
+    import numpy as np
     v = load_voice()
     cfg = None
     try:
@@ -51,13 +187,27 @@ def speak(text, rate=1.0):
         cfg = SynthesisConfig(length_scale=max(0.6, min(1.6, 1.0 / max(0.5, min(2.0, rate)))))
     except Exception:
         pass
+    sr = v.config.sample_rate
+    pause = np.zeros(int(sr * 0.22), dtype=np.float32)
+    chunks = []
+    for sent in text_to_sentences(v, text):
+        ids = v.phonemes_to_ids(list(sent))
+        a = v.phoneme_ids_to_audio(ids, cfg)
+        if isinstance(a, tuple):
+            a = a[0]
+        a = np.asarray(a, dtype=np.float32).reshape(-1)
+        m = float(np.max(np.abs(a))) if a.size else 0.0
+        if m > 1e-8:
+            a = a / m * 0.9
+        chunks += [a, pause]
+    audio = np.concatenate(chunks) if chunks else np.zeros(1, dtype=np.float32)
+    pcm = (np.clip(audio, -1, 1) * 32767).astype('<i2').tobytes()
     buf = io.BytesIO()
     with wave.open(buf, 'wb') as wf:
-        if cfg is not None:
-            v.synthesize_wav(text, wf, syn_config=cfg)
-        else:
-            v.synthesize_wav(text, wf)
+        wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr); wf.writeframes(pcm)
     return buf.getvalue()
+
+
 cache = {'at': 0, 'list': []}
 
 
