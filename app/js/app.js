@@ -2,6 +2,8 @@
 import * as db from './db.js';
 import { Camera } from './camera.js';
 import { MEZUZAH_TEXT, referenceStats, LETTERS, LETTER_NAMES } from './reference.js';
+import { scanHelperStatus, helperRequest } from './scanhelper.js';
+import { splitBadCuts, addBadCut, removeBadCut, badCutCount, clearBadCuts } from './badcuts.js';
 import { addScanLetters, resolveReview, exportLibrary, saveSpot, getSpots, allSpotRecords } from './library.js';
 import { prepareMemory } from './spots.js';
 import { deserializeModel } from './nn.js';
@@ -357,7 +359,9 @@ async function startCapture(mode, keepTarget = false) {
   $('title').textContent = mode === 'learn' ? T('Learn: take a photo', 'למידה: צלם') : T('Check: take a photo', 'בדיקה: צלם');
   $('noCam').hidden = true; $('camPick').hidden = true;
   const ss = await getSettings();
-  $('scanBtn').hidden = $('scanBtn2').hidden = !(ss.code && ss.scan);
+  // "סרוק": through the scanner helper on this computer, or the paired PC program; on a computer always (it says how to connect)
+  $('scanBtn').hidden = $('scanBtn2').hidden = !(DESKTOP || (ss.code && ss.scan));
+  scanHelperStatus().then((h) => { if (h.ok) $('scanBtn').hidden = $('scanBtn2').hidden = false; });
   const noCam = () => {
     $('noCam').hidden = false; document.querySelector('.cam-wrap').hidden = true; document.querySelector('.cam-buttons').hidden = true;
     if (DESKTOP) {
@@ -583,8 +587,14 @@ document.addEventListener('drop', (e) => {
 
 // ---------- the scanner connected to the PC ----------
 for (const id of ['scanBtn', 'scanBtn2']) $(id).onclick = () => openScanner();
+$('scanLine').onclick = () => openScanner();
 $('scanClose').onclick = () => { $('scanBox').hidden = true; };
 $('scanFind').onclick = () => findScanners(true);
+$('scanInstall').onclick = () => {
+  const a = document.createElement('a'); a.href = 'install/install-ai-ubuntu.sh'; a.download = 'install-ai-ubuntu.sh'; document.body.appendChild(a); a.click(); a.remove();
+  $('scanInstallHelp').hidden = false;
+};
+$('scanRecheck').onclick = () => openScanner();
 $('scanAddrGo').onclick = async () => {
   const address = $('scanAddr').value.trim(); if (!address) return;
   $('scanMsg').textContent = T('Looking for the scanner at this address…', 'מחפש את הסורק בכתובת הזאת…');
@@ -595,21 +605,44 @@ $('scanAddrGo').onclick = async () => {
     await findScanners(true);
   } catch (e) { $('scanMsg').textContent = e.message; }
 };
+/** Where scanning goes: the scanner helper on this computer, else the paired PC program, else nowhere. */
+async function scanRoute(fresh = false) {
+  const h = await scanHelperStatus(fresh);
+  if (h.ok) return { kind: 'helper', req: helperRequest, sane: h.sane };
+  const ss = await getSettings();
+  if (ss.code && ss.scan) return { kind: 'pc', req: (p, o) => pcRequest('/api' + p, o) };
+  return null;
+}
+async function showScanHelper(route) {
+  const line = $('scanHelperLine');
+  $('scanSetup').hidden = !!route;
+  $('scanAddrBox').hidden = !route || route.kind !== 'pc'; // a typed address: only the PC program knows it
+  line.innerHTML = route && route.kind === 'helper'
+    ? `<span class="ai-dot"></span>${route.sane ? T('Scanner helper connected', 'עוזר הסורק מחובר') : T('Scanner helper connected, but SANE is missing – run the installer again', 'עוזר הסורק מחובר, אבל SANE חסר – הפעל שוב את המתקין')}`
+    : route ? `<span class="ai-dot"></span>${T('Scanning through the PC program', 'סורק דרך תוכנת המחשב')}`
+      : `<span class="ai-dot off"></span>${T('Scanner helper not connected', 'עוזר הסורק לא מחובר')}`;
+}
 async function openScanner() {
-  $('scanBox').hidden = false;
+  $('scanBox').hidden = false; $('scanMsg').textContent = '';
   $('scanDpi').value = String((await db.get('scanDpi')) || 600);
-  if (!$('scanDev').options.length) await findScanners();
+  const route = await scanRoute(true);
+  await showScanHelper(route);
+  if (!route) { $('scanDev').innerHTML = ''; $('scanGo').disabled = true; return; }
+  if (!$('scanDev').options.length || $('scanDev').dataset.route !== route.kind) await findScanners();
 }
 async function findScanners(fresh = false) {
   const sel = $('scanDev'); sel.innerHTML = ''; $('scanGo').disabled = true;
-  $('scanMsg').textContent = T('Looking for scanners…', 'מחפש סורקים…');
+  const route = await scanRoute(fresh); await showScanHelper(route);
+  if (!route) return;
+  sel.dataset.route = route.kind;
+  $('scanMsg').textContent = T('Looking for scanners… (up to a minute)', 'מחפש סורקים… (עד דקה)');
   try {
-    const r = await (await pcRequest(`/api/scanners${fresh ? '?fresh=1' : ''}`, { timeout: 60000 })).json();
+    const r = await (await route.req(`/scanners${fresh ? '?fresh=1' : ''}`, { timeout: 90000 })).json();
     if (!r.ok) throw new Error(r.error);
-    if (!r.list.length) { $('scanAddrBox').open = true; $('scanMsg').textContent = T('No scanner was found. Check that it is on and on the same Wi-Fi as the PC (or connected by USB), then press "Look for scanners again" – or type its address below.', 'לא נמצא סורק. בדוק שהוא דלוק ובאותה רשת Wi-Fi כמו המחשב (או מחובר ב־USB), ולחץ "חפש סורקים שוב" – או הקלד את הכתובת שלו למטה.'); return; }
-    const last = await db.get('scanDevice');
+    if (!r.list.length) { if (route.kind === 'pc') $('scanAddrBox').open = true; $('scanMsg').textContent = T('No scanner was found. Check that it is on and on the same Wi-Fi as the PC (or connected by USB), then press "Look for scanners again".', 'לא נמצא סורק. בדוק שהוא דלוק ובאותה רשת Wi-Fi כמו המחשב (או מחובר ב־USB), ולחץ "חפש סורקים שוב".'); return; }
+    const lastDev = await db.get('scanDevice');
     for (const d of r.list) { const o = document.createElement('option'); o.value = d.id; o.textContent = d.name; sel.appendChild(o); }
-    if (last && r.list.some((d) => d.id === last)) sel.value = last;
+    if (lastDev && r.list.some((d) => d.id === lastDev)) sel.value = lastDev;
     $('scanGo').disabled = false; $('scanMsg').textContent = '';
   } catch (e) { $('scanMsg').textContent = e.message; }
 }
@@ -619,7 +652,9 @@ $('scanGo').onclick = async () => {
   $('scanGo').disabled = true;
   $('scanMsg').textContent = T('Scanning… (this can take a minute)', 'סורק… (זה יכול לקחת דקה)');
   try {
-    const res = await pcRequest('/api/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device, dpi }), timeout: 300000 });
+    const route = await scanRoute();
+    if (!route) throw new Error(T('The scanner helper is not connected', 'עוזר הסורק לא מחובר'));
+    const res = await route.req('/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device, dpi }), timeout: 300000 });
     const img = await createImageBitmap(await res.blob());
     $('scanBox').hidden = true; $('scanMsg').textContent = '';
     stopCamera();
@@ -699,6 +734,17 @@ async function process(img) {
   sortIssues(res.issues || [], (res.quality && res.quality.letterHeightPx) || 40);
   await addRuleNotes(res.issues || []);
   drawReport(res);
+  // pieces that look like the bad cuts / unclear pictures the sofer showed: not to the review list; many of them → retake
+  if (res.ok && res.samples) {
+    const sp = await splitBadCuts(res.samples);
+    res.samples = sp.samples; res.badCuts = sp.bad;
+    if (sp.bad) {
+      res.quality = res.quality || { warnings: [] }; res.quality.warnings = res.quality.warnings || [];
+      const many = sp.bad >= Math.max(8, Math.round((res.stats ? res.stats.expected : 713) * 0.012));
+      if (many) res.quality.warnings.unshift({ kind: 'badcut', note: T(`${sp.bad} pieces look like the bad cuts / unclear pictures you marked before. Part of the photo is probably not clear (blur, shadow, glare or a fold). It is better to take the photo again.`, `${sp.bad} חלקים נראים כמו החיתוכים השגויים / התמונות הלא ברורות שסימנת בעבר. כנראה חלק מהתמונה לא ברור (טשטוש, צל, בוהק או קפל). עדיף לצלם שוב.`) });
+      else res.quality.warnings.push({ kind: 'badcut-few', note: T(`${sp.bad} pieces looked like bad cuts you marked before, so they were not added to "letters to check".`, `${sp.bad} חלקים נראו כמו חיתוכים שגויים שסימנת בעבר, ולכן לא נוספו ל"אותיות לבדיקה".`) });
+    }
+  }
   // keep the clean (straightened) photo; the circles are drawn again when it is shown
   const clean = document.createElement('canvas'); clean.width = res.w; clean.height = res.h;
   clean.getContext('2d').putImageData(new ImageData(res.rgba, res.w, res.h), 0, 0);
@@ -936,6 +982,7 @@ function showReport(res, learned) {
     const d = document.createElement('div');
     d.className = `note ${w.kind === 'notext' || w.kind === 'print' ? 'bad' : 'warn'}`;
     d.textContent = `${w.kind === 'print' ? '🖨' : '⚠'} ${w.note}`;
+    if (w.kind === 'badcut') { const b = document.createElement('button'); b.type = 'button'; b.className = 'primary'; b.textContent = T('📷 Take the photo again', '📷 צלם שוב'); b.onclick = () => startCapture(state.mode, true); d.appendChild(document.createElement('br')); d.appendChild(b); }
     $('qualityBox').appendChild(d);
   }
   const cmp = state.compare;
@@ -1541,7 +1588,9 @@ async function decide(label) {
   if (!label && it.marks && it.marks.length && !confirm(T('This letter has marked places. They are kept only when the letter is confirmed. Remove it anyway?', 'באות הזאת יש מקומות מסומנים. הם נשמרים רק כשמאשרים את האות. להסיר בכל זאת?'))) return;
   if (it.aiGuess) { const st = (await db.get('aiGuessStats')) || {}; const L = label || 'none'; st[L] = st[L] || { n: 0, wrong: 0 }; st[L].n++; if (it.aiGuess !== L) st[L].wrong++; await db.set('aiGuessStats', st); }
   const sample = await resolveReview(it, label);
-  pushUndo({ label: T('letter decision', 'החלטה על אות'), undo: async () => { await unResolve(it, sample); }, redo: async () => { const again = await resolveReview(it, label); if (again) Object.assign(sample || {}, again); if (!$('review').hidden) openReview(); } });
+  // "not a letter / bad cut": kept as an example, so later checks catch such pieces by themselves
+  const bad = { uid: label ? null : await addBadCut(it) };
+  pushUndo({ label: T('letter decision', 'החלטה על אות'), undo: async () => { await removeBadCut(bad.uid); bad.uid = null; await unResolve(it, sample); }, redo: async () => { const again = await resolveReview(it, label); if (again) Object.assign(sample || {}, again); if (!label) bad.uid = await addBadCut(it); if (!$('review').hidden) openReview(); } });
   if (sample) {
     await queueSamples([sample]);
     if (sample.spot) { await queueMarks(sample.spot); spotsChanged(); }
@@ -1746,6 +1795,10 @@ async function showAiLine() {
   const [st, n, wait] = await Promise.all([aiStatus(), getRules().then((r) => r.length), pendingCount()]);
   const nc = ((await db.get('aiConflicts')) || []).length;
   $('aiLine').innerHTML = `<span class="ai-dot${st.state === 'ok' ? '' : ' off'}"></span>${st.state === 'ok' ? T('Qwen connected', 'Qwen מחובר') : st.state === 'nomodel' ? T('Qwen is not downloaded', 'Qwen לא הורד') : T('Qwen not connected', 'Qwen לא מחובר')} · ${T(`${n} rules learned`, `${n} כללים נלמדו`)}${wait ? ` · ${T(`${wait} explanations waiting`, `${wait} הסברים ממתינים`)}` : ''}${nc ? ` · <button class="link" data-go="library">⚠ ${T(`${nc} rules disagree`, `${nc} סתירות בין כללים`)}</button>` : ''}`;
+  scanHelperStatus(true).then((h) => {
+    const el = $('scanLine'); el.hidden = !(h.ok || DESKTOP);
+    el.innerHTML = `<span class="ai-dot${h.ok ? '' : ' off'}"></span>${h.ok ? T('Scanner connected', 'סורק מחובר') : T('Scanner helper not connected', 'עוזר הסורק לא מחובר')}`;
+  });
 }
 async function showAiReport() {
   const el = $('aiReportLine'); if (!el) return;
@@ -1795,6 +1848,7 @@ async function openLibrary() {
   const bySt = {}; let none = 0;
   for (const x of await db.all('samples')) { if (x.style) bySt[x.style] = (bySt[x.style] || 0) + 1; else none++; }
   $('libStyles').textContent = `${T('Letters by ktav', 'אותיות לפי כתב')}: ${STYLES.map((x) => `${T(x.en, x.he)} ${bySt[x.id] || 0}`).join(' · ')}${none ? ` · ${T('no style', 'ללא כתב')} ${none}` : ''}`;
+  { const nb = await badCutCount(); $('libBad').innerHTML = `${T(`Bad cut / unclear examples: <b>${nb}</b>`, `דוגמאות של חיתוך שגוי / תמונה לא ברורה: <b>${nb}</b>`)} ${nb < 3 ? T('(from 3 examples the app starts catching such pieces by itself)', '(מ־3 דוגמאות האפליקציה מתחילה לזהות חלקים כאלה לבד)') : ''}`; $('clearBad').hidden = !nb; }
   let info = T('No model loaded. The app still works using letter shapes and the known text. Train a model on your PC (or here) to make it better.', 'לא נטען מודל. האפליקציה עובדת בכל זאת לפי צורות האותיות והנוסח הידוע. אמן מודל במחשב (או כאן) כדי לשפר.');
   if (state.modelJson) {
     try {
@@ -1870,6 +1924,7 @@ $('loadModel').onchange = async (e) => {
 };
 $('removeModel').onclick = async () => { if (!confirm(T('Remove the AI model from this phone?', 'להסיר את מודל הבינה מהטלפון?'))) return; state.modelJson = null; await db.set('model', null); openLibrary(); };
 $('clearLib').onclick = async () => { if (!confirm(T('Delete ALL letters in the library? This cannot be undone.', 'למחוק את כל האותיות בספרייה? אי אפשר לבטל.'))) return; await db.clear('samples'); openLibrary(); };
+$('clearBad').onclick = async () => { if (!confirm(T('Delete all the bad-cut examples? The app will stop catching such pieces by itself.', 'למחוק את כל הדוגמאות של חיתוך שגוי? האפליקציה תפסיק לזהות חלקים כאלה לבד.'))) return; await clearBadCuts(); openLibrary(); };
 $('clearReview').onclick = async () => { if (!confirm(T('Delete all letters waiting for review?', 'למחוק את כל האותיות שממתינות לבדיקה?'))) return; await db.clear('review'); openLibrary(); };
 
 // ---------- reference text ----------

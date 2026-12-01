@@ -6,7 +6,7 @@ const FILES = [
   'fonts/StamAshkenazCLM.ttf', 'fonts/StamSefaradCLM.ttf', 'fonts/FrankRuhlLibre-he.woff2', 'fonts/FrankRuhlLibre-lat.woff2', 'fonts/Assistant-he.woff2', 'fonts/Assistant-lat.woff2',
   'js/app.js', 'js/align.js', 'js/camera.js', 'js/crop.js', 'js/db.js', 'js/imageproc.js', 'js/library.js',
   'js/nn.js', 'js/pipeline.js', 'js/problems.js', 'js/reference.js', 'js/segment.js', 'js/synth.js',
-  'js/train-app.js', 'js/train-worker.js', 'js/worker.js', 'js/train-core.js', 'js/report.js', 'js/sync.js', 'js/pc-app.js', 'js/customers.js', 'js/compare.js', 'js/fraud.js', 'js/certificate.js', 'js/i18n.js', 'js/lang-he.js', 'js/spots.js', 'js/klaf.js', 'js/styles.js', 'js/level.js', 'js/fileread.js', 'js/pixels.js', 'js/ai-local.js', 'js/ai-features.js', 'js/help-guide.js', 'js/theme.js', 'js/frame.js', 'js/lightcheck.js', 'js/spotfix.js', 'js/stitch.js',
+  'js/train-app.js', 'js/train-worker.js', 'js/worker.js', 'js/train-core.js', 'js/report.js', 'js/sync.js', 'js/pc-app.js', 'js/customers.js', 'js/compare.js', 'js/fraud.js', 'js/certificate.js', 'js/i18n.js', 'js/lang-he.js', 'js/spots.js', 'js/klaf.js', 'js/styles.js', 'js/level.js', 'js/fileread.js', 'js/pixels.js', 'js/ai-local.js', 'js/ai-features.js', 'js/help-guide.js', 'js/theme.js', 'js/frame.js', 'js/lightcheck.js', 'js/spotfix.js', 'js/stitch.js', 'js/badcuts.js', 'js/scanhelper.js',
   'vendor/pdf.min.mjs', 'vendor/pdf.worker.min.mjs', 'vendor/UTIF.js', 'vendor/pako_inflate.min.js', 'vendor/libheif-bundle.mjs',
 ];
 

@@ -523,3 +523,9 @@ body[data-screen="camera"] .cam-buttons { flex: none; flex-wrap: nowrap; gap: 4p
   padding: 10px max(6px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left)); }
 .cam-buttons .round { min-height: 0; min-width: 0; padding: 0; width: clamp(36px, 11vw, 48px); height: clamp(36px, 11vw, 48px); font-size: clamp(16px, 4.6vw, 20px); flex: none; }
 .cam-buttons .shoot { min-height: 0; width: clamp(58px, 17vw, 72px); height: clamp(58px, 17vw, 72px); flex: none; }
+
+/* 1.0.7 – the "סרוק" button and the scanner helper line */
+.cam-buttons .round.scan-pill { width: auto; padding: 0 clamp(8px, 3vw, 14px); border-radius: 24px; font-size: clamp(14px, 4vw, 16px); font-weight: 700; white-space: nowrap; }
+.scan-helper-line, .scan-line { display: inline-flex; align-items: center; gap: 6px; }
+.scan-line { background: none; border: 0; padding: 0; min-height: 0; color: inherit; cursor: pointer; font: inherit; font-size: 13px; }
+#scanSetup p { margin: 4px 0; }

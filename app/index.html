@@ -57,6 +57,7 @@
     <div id="homeStatus" class="small home-status"></div>
     <div class="home-foot">
       <span id="aiLine" class="small"></span>
+      <button id="scanLine" class="small link scan-line" type="button" hidden></button>
       <a id="pcLink" class="pc-link" href="pc.html" hidden>בודק מזוזות מחשב</a>
     </div>
     <p class="disclaimer" data-he="האפליקציה אף פעם לא מחליטה אם המזוזה כשרה. היא רק מראה מקומות שהסופר צריך לבדוק.">This app never decides whether a mezuzah is kosher. It only points to places for the sofer to check.</p>
@@ -132,7 +133,7 @@
       <button id="torchBtn" class="round" aria-label="Light">💡</button>
       <button id="shootBtn" class="shoot" aria-label="Take photo"></button>
       <label class="round" aria-label="Choose photo" title="Choose photo">🖼<input id="pickFile" type="file" accept="image/*,application/pdf,.pdf,.heic,.heif,.tif,.tiff,.bmp,.gif,.webp" hidden></label>
-      <button id="scanBtn" class="round" hidden aria-label="Scanner" title="Scanner">🖨</button>
+      <button id="scanBtn" class="round scan-pill" type="button" hidden aria-label="סרוק מהסורק" title="סרוק מהסורק" data-he="🖨 סרוק">🖨 Scan</button>
       <label id="phoneCamBtn" class="round" hidden aria-label="Phone camera (full quality)" title="Phone camera (full quality)">📸<input id="nativeCam3" type="file" accept="image/*" capture="environment" hidden></label>
       <button id="autoBtn" class="round auto-btn on" aria-label="Automatic photo" title="Automatic photo">A</button>
     </div>
@@ -141,7 +142,7 @@
       You can still use the phone's own camera:</span>
       <label class="big primary file-btn">📷 Take photo<input id="nativeCam" type="file" accept="image/*" capture="environment" hidden></label>
       <label class="big file-btn">🖼 Choose a photo<input id="pickFile2" type="file" accept="image/*,application/pdf,.pdf,.heic,.heif,.tif,.tiff,.bmp,.gif,.webp" hidden></label>
-      <button id="scanBtn2" class="big" hidden data-he="🖨 סריקה מהסורק">🖨 Scan with the scanner</button>
+      <button id="scanBtn2" class="big primary" hidden data-he="🖨 סרוק מהסורק">🖨 Scan with the scanner</button>
       <p class="small">Tips: good even light, no flash glare, klaf flat, phone straight above, whole klaf in the picture.</p>
     </div>
   </section>
@@ -389,11 +390,12 @@
           <div id="reviewAiRow" class="small" hidden></div>
           <button class="primary" id="reviewAiOk" hidden></button>
           <button class="primary" id="reviewYes">✓ Yes, it is <span id="reviewYesL"></span></button>
-          <button id="reviewNot">✗ Not a letter / bad cut</button>
+          <button id="reviewNot" data-he="✗ לא אות / חיתוך שגוי או תמונה לא ברורה">✗ Not a letter / bad cut / unclear</button>
           <button id="reviewKlaf" type="button" data-he="📜 הקלף המלא – איפה האות">📜 The full klaf – where the letter is</button>
         </div>
       </div>
       <div class="small">Tap the letter picture to see it big and mark places on it.</div>
+      <div class="small" data-he="&quot;לא אות / חיתוך שגוי&quot; נשמר כדוגמה: האפליקציה לומדת לזהות חלקים כאלה לבד ומבקשת לצלם שוב, במקום לשלוח אותם לכאן.">"Not a letter / bad cut" is kept as an example: the app learns to catch such pieces by itself and asks to retake, instead of sending them here.</div>
       <div class="small">Or choose the right letter:</div>
       <div id="letterKeys" class="letter-keys"></div>
     </div>
@@ -429,6 +431,7 @@
     <h2>Learning library</h2>
     <div id="libCounts" class="lib-counts"></div>
     <div id="libStyles" class="small"></div>
+    <div class="small"><span id="libBad"></span> <button id="clearBad" type="button" class="link" hidden data-he="מחק דוגמאות">Delete examples</button></div>
     <h2>The AI model</h2>
     <div id="modelInfo" class="small"></div>
     <div class="row wrap">
@@ -517,7 +520,13 @@
 <div id="scanBox" class="zoom-box" hidden>
   <div class="zoom-card scan-card">
     <div class="zoom-top"><b data-he="סריקה מהסורק">Scan with the scanner</b><button id="scanClose" class="icon-btn" type="button" aria-label="Close">✕</button></div>
-    <p class="small" data-he="הנח את הקלף ישר על זכוכית הסורק, וכסה אותו בעדינות במכסה. האפליקציה חותכת לבד את השטח הלבן מסביב. סורק Wi-Fi (כמו HP) עובד דרך תוכנת המחשב – בכל דפדפן.">Lay the klaf flat on the scanner glass and close the lid gently. The app cuts away the white area around it by itself. A Wi-Fi scanner (like HP) works through the PC program – in any browser.</p>
+    <div id="scanHelperLine" class="small scan-helper-line"></div>
+    <div id="scanSetup" class="note warn" hidden>
+      <p class="small" data-he="אתר לא יכול לדבר עם סורק בעצמו. תוכנה קטנה במחשב (עוזר הסורק, עם SANE) עושה את זה בשביל האפליקציה – כמו Qwen. מתקינים אותה פעם אחת, והיא עולה לבד עם המחשב.">A website cannot talk to a scanner by itself. A small program on this PC (the scanner helper, with SANE) does it for the app – like Qwen. Install it once; it starts by itself with the computer.</p>
+      <div class="row wrap"><button id="scanInstall" class="primary" type="button" data-he="⬇ התקן את עוזר הסורק (Ubuntu)">⬇ Install the scanner helper (Ubuntu)</button><button id="scanRecheck" type="button" data-he="בדוק חיבור שוב">Check connection again</button></div>
+      <p id="scanInstallHelp" class="small" hidden data-he="1. פתח את הטרמינל (Ctrl+Alt+T), הדבק את זה ולחץ Enter: &lt;code dir=&quot;ltr&quot;&gt;bash ~/Downloads/install-ai-ubuntu.sh --scanner&lt;/code&gt; (הוא שואל פעם אחת את הסיסמה של המחשב). 2. חכה עד שכתוב &quot;הכול מוכן&quot;. 3. חזור לכאן ולחץ &quot;בדוק חיבור שוב&quot;.">1. Open the Terminal (Ctrl+Alt+T), paste this and press Enter: <code dir="ltr">bash ~/Downloads/install-ai-ubuntu.sh --scanner</code> (it asks for your computer password once). 2. Wait until it says "All done". 3. Come back here and press "Check connection again".</p>
+    </div>
+    <p class="small" data-he="הנח את הקלף ישר על זכוכית הסורק, וכסה אותו בעדינות במכסה. האפליקציה חותכת לבד את השטח הלבן מסביב, ואז ממשיכה לבדיקה.">Lay the klaf flat on the scanner glass and close the lid gently. The app cuts away the white area around it by itself, then goes on to the check.</p>
     <label class="field"><span data-he="סורק">Scanner</span> <select id="scanDev"></select></label>
     <label class="field"><span data-he="רזולוציה">Resolution</span> <select id="scanDpi"><option value="300">300 dpi</option><option value="600" selected>600 dpi</option><option value="1200">1200 dpi</option></select></label>
     <div class="row"><button id="scanGo" class="primary" data-he="🖨 סרוק">🖨 Scan</button><button id="scanFind" data-he="חפש סורקים שוב">Look for scanners again</button></div>
