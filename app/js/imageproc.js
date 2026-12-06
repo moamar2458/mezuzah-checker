@@ -79,12 +79,23 @@ export function normalizeLight(gray, letterSize = 40) {
   const f = Math.max(2, Math.round(letterSize / 4));
   const small = shrink(gray, f);
   const bg = boxBlur(maxFilter(small, 3), 3);
-  const out = new Float32Array(gray.w * gray.h);
-  for (let y = 0; y < gray.h; y++) for (let x = 0; x < gray.w; x++) {
-    const b = Math.max(8, sampleUp(bg, f, x, y));
-    out[y * gray.w + x] = Math.min(255, (gray.d[y * gray.w + x] / b) * 235);
+  const W = gray.w, H = gray.h, sw = bg.w, bd = bg.d, gd = gray.d;
+  const out = new Float32Array(W * H);
+  // where each column falls in the small picture (the same for every row)
+  const X0 = new Int32Array(W), AX = new Float64Array(W);
+  for (let x = 0; x < W; x++) { const sx = Math.min(bg.w - 1.001, Math.max(0, x / f - 0.5)); const x0 = Math.floor(sx); X0[x] = x0; AX[x] = sx - x0; }
+  for (let y = 0; y < H; y++) {
+    const sy = Math.min(bg.h - 1.001, Math.max(0, y / f - 0.5));
+    const y0 = Math.floor(sy), ay = sy - y0, r0 = y0 * sw, r1 = r0 + sw, o = y * W;
+    for (let x = 0; x < W; x++) {
+      const i = r0 + X0[x], j = r1 + X0[x], ax = AX[x];
+      const v = (bd[i] * (1 - ax) + bd[i + 1] * ax) * (1 - ay) + (bd[j] * (1 - ax) + bd[j + 1] * ax) * ay;
+      const b = v > 8 ? v : 8;
+      const n = (gd[o + x] / b) * 235;
+      out[o + x] = n < 255 ? n : 255;
+    }
   }
-  return { w: gray.w, h: gray.h, d: out };
+  return { w: W, h: H, d: out };
 }
 
 export function otsu(img, step = 1) {
@@ -118,22 +129,34 @@ export function binarize(img, t) {
 export function components(mask) {
   const { w, h, d } = mask;
   const labels = new Int32Array(w * h);
-  const parent = [0];
-  const find = (a) => { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
-  const union = (a, b) => { a = find(a); b = find(b); if (a !== b) parent[Math.max(a, b)] = Math.min(a, b); };
+  let parent = new Int32Array(1 << 16);
   let next = 1;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = y * w + x;
-    if (!d[i]) continue;
-    const n = [];
-    if (x > 0 && labels[i - 1]) n.push(labels[i - 1]);
-    if (y > 0) {
-      if (labels[i - w]) n.push(labels[i - w]);
-      if (x > 0 && labels[i - w - 1]) n.push(labels[i - w - 1]);
-      if (x < w - 1 && labels[i - w + 1]) n.push(labels[i - w + 1]);
+  const find = (a) => { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const i = row + x;
+      if (!d[i]) continue;
+      // the neighbours already seen: left, up, up-left, up-right
+      const a = x > 0 ? labels[i - 1] : 0;
+      let b = 0, c = 0, e = 0;
+      if (y > 0) { b = labels[i - w]; if (x > 0) c = labels[i - w - 1]; if (x < w - 1) e = labels[i - w + 1]; }
+      if (!(a | b | c | e)) {
+        if (next === parent.length) { const p2 = new Int32Array(parent.length * 2); p2.set(parent); parent = p2; }
+        labels[i] = next; parent[next] = next; next++;
+        continue;
+      }
+      let m = 0x7fffffff;
+      if (a && a < m) m = a; if (b && b < m) m = b; if (c && c < m) m = c; if (e && e < m) m = e;
+      labels[i] = m;
+      // join the groups of all the neighbours
+      const rm = find(m);
+      let root = rm;
+      if (a && a !== m) { const r = find(a); if (r !== root) { if (r < root) { parent[root] = r; root = r; } else parent[r] = root; } }
+      if (b && b !== m) { const r = find(b); if (r !== root) { if (r < root) { parent[root] = r; root = r; } else parent[r] = root; } }
+      if (c && c !== m) { const r = find(c); if (r !== root) { if (r < root) { parent[root] = r; root = r; } else parent[r] = root; } }
+      if (e && e !== m) { const r = find(e); if (r !== root) { if (r < root) { parent[root] = r; root = r; } else parent[r] = root; } }
     }
-    if (!n.length) { labels[i] = next; parent.push(next); next++; }
-    else { let m = n[0]; for (const v of n) m = Math.min(m, v); labels[i] = m; for (const v of n) union(m, v); }
   }
   const remap = new Int32Array(next);
   const comps = [];
@@ -142,15 +165,18 @@ export function components(mask) {
     if (!remap[r]) { comps.push({ id: comps.length + 1, x0: w, y0: h, x1: -1, y1: -1, area: 0, sx: 0, sy: 0 }); remap[r] = comps.length; }
     remap[l] = remap[r];
   }
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = y * w + x;
-    if (!labels[i]) continue;
-    const id = remap[labels[i]];
-    labels[i] = id;
-    const c = comps[id - 1];
-    if (x < c.x0) c.x0 = x; if (x > c.x1) c.x1 = x;
-    if (y < c.y0) c.y0 = y; if (y > c.y1) c.y1 = y;
-    c.area++; c.sx += x; c.sy += y;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const i = row + x;
+      if (!labels[i]) continue;
+      const id = remap[labels[i]];
+      labels[i] = id;
+      const c = comps[id - 1];
+      if (x < c.x0) c.x0 = x; if (x > c.x1) c.x1 = x;
+      if (y < c.y0) c.y0 = y; if (y > c.y1) c.y1 = y;
+      c.area++; c.sx += x; c.sy += y;
+    }
   }
   for (const c of comps) { c.cx = c.sx / c.area; c.cy = c.sy / c.area; c.w = c.x1 - c.x0 + 1; c.h = c.y1 - c.y0 + 1; }
   return { labels, comps };
@@ -175,24 +201,28 @@ export function brightness(gray) {
   return { mean: s / gray.d.length, glare: bright / gray.d.length };
 }
 
-/** Estimate text skew (radians) from ink pixel positions: the angle that gives the sharpest row profile. */
-export function estimateSkew(mask, maxDeg = 6, stepDeg = 0.2) {
+/**
+ * Estimate text skew (radians) from ink pixel positions: the angle that gives the sharpest row profile.
+ * Looks from (around - maxDeg) to (around + maxDeg) in steps of stepDeg.
+ */
+export function estimateSkew(mask, maxDeg = 6, stepDeg = 0.2, around = 0) {
   const { w, h, d } = mask;
-  const pts = [];
   const stride = Math.max(1, Math.floor(Math.sqrt((w * h) / 400000)));
-  for (let y = 0; y < h; y += stride) for (let x = 0; x < w; x += stride) if (d[y * w + x]) pts.push(x - w / 2, y - h / 2);
-  if (pts.length < 100) return 0;
+  let n = 0;
+  for (let y = 0; y < h; y += stride) for (let x = 0; x < w; x += stride) if (d[y * w + x]) n++;
+  if (n < 100) return around;
+  const px = new Float32Array(n), py = new Float32Array(n);
+  n = 0;
+  for (let y = 0; y < h; y += stride) for (let x = 0; x < w; x += stride) if (d[y * w + x]) { px[n] = x - w / 2; py[n] = y - h / 2; n++; }
   // bins as wide as the sampling step, so the sampling grid itself does not create fake "lines"
   const size = Math.ceil(Math.hypot(w, h) / stride) + 4;
   const hist = new Float64Array(size);
-  let best = -1, bestA = 0;
-  for (let deg = -maxDeg; deg <= maxDeg + 1e-9; deg += stepDeg) {
-    const a = (deg * Math.PI) / 180, sn = Math.sin(a), cs = Math.cos(a);
+  const c0 = (around * 180) / Math.PI;
+  let best = -1, bestA = around;
+  for (let deg = c0 - maxDeg; deg <= c0 + maxDeg + 1e-9; deg += stepDeg) {
+    const a = (deg * Math.PI) / 180, sn = Math.sin(a) / stride, cs = Math.cos(a) / stride, half = size / 2;
     hist.fill(0);
-    for (let i = 0; i < pts.length; i += 2) {
-      const yy = Math.round((pts[i + 1] * cs - pts[i] * sn) / stride + size / 2);
-      hist[yy]++;
-    }
+    for (let i = 0; i < n; i++) hist[Math.round(py[i] * cs - px[i] * sn + half)]++;
     let v = 0;
     for (let i = 1; i < size; i++) { const dd = hist[i] - hist[i - 1]; v += dd * dd; }
     if (v > best) { best = v; bestA = a; }
@@ -222,46 +252,72 @@ export function rotateRGBA(rgba, w, h, angle) {
 
 /** Chamfer (3-4) distance transform of a binary mask: distance of each ink pixel to the nearest background, in pixels. */
 export function distanceTransform(mask, w, h) {
-  const INF = 1e9, d = new Float32Array(w * h);
-  for (let i = 0; i < d.length; i++) d[i] = mask[i] ? INF : 0;
-  const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : d[y * w + x]);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = y * w + x; if (!d[i]) continue;
-    d[i] = Math.min(d[i], at(x - 1, y) + 3, at(x, y - 1) + 3, at(x - 1, y - 1) + 4, at(x + 1, y - 1) + 4);
+  const INF = 1e9, W = w + 2;
+  const p = new Float32Array(W * (h + 2)); // one pixel of background all around
+  for (let y = 0; y < h; y++) { const o = (y + 1) * W + 1, r = y * w; for (let x = 0; x < w; x++) if (mask[r + x]) p[o + x] = INF; }
+  for (let y = 1; y <= h; y++) {
+    const o = y * W;
+    for (let x = 1; x <= w; x++) {
+      const i = o + x; let v = p[i]; if (!v) continue;
+      let t = p[i - 1] + 3; if (t < v) v = t;
+      t = p[i - W] + 3; if (t < v) v = t;
+      t = p[i - W - 1] + 4; if (t < v) v = t;
+      t = p[i - W + 1] + 4; if (t < v) v = t;
+      p[i] = v;
+    }
   }
-  for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) {
-    const i = y * w + x; if (!d[i]) continue;
-    d[i] = Math.min(d[i], at(x + 1, y) + 3, at(x, y + 1) + 3, at(x + 1, y + 1) + 4, at(x - 1, y + 1) + 4);
+  for (let y = h; y >= 1; y--) {
+    const o = y * W;
+    for (let x = w; x >= 1; x--) {
+      const i = o + x; let v = p[i]; if (!v) continue;
+      let t = p[i + 1] + 3; if (t < v) v = t;
+      t = p[i + W] + 3; if (t < v) v = t;
+      t = p[i + W + 1] + 4; if (t < v) v = t;
+      t = p[i + W - 1] + 4; if (t < v) v = t;
+      p[i] = v;
+    }
   }
-  for (let i = 0; i < d.length; i++) d[i] /= 3;
+  const d = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) { const o = (y + 1) * W + 1, r = y * w; for (let x = 0; x < w; x++) d[r + x] = p[o + x] / 3; }
   return d;
 }
 
 /** Zhang-Suen thinning. Returns a new Uint8Array skeleton. */
 export function skeletonize(mask, w, h) {
-  const s = Uint8Array.from(mask);
-  const P = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : s[y * w + x]);
+  const W = w + 2;
+  const s = new Uint8Array(W * (h + 2)); // one pixel of background all around: no edge tests
+  let n = 0;
+  for (let i = 0; i < w * h; i++) if (mask[i]) n++;
+  let live = new Int32Array(n), del = new Int32Array(n);
+  n = 0;
+  for (let y = 0; y < h; y++) { const o = (y + 1) * W + 1, r = y * w; for (let x = 0; x < w; x++) if (mask[r + x]) { s[o + x] = 1; live[n++] = o + x; } }
   let changed = true;
   while (changed) {
     changed = false;
     for (let pass = 0; pass < 2; pass++) {
-      const del = [];
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        if (!s[y * w + x]) continue;
-        const p2 = P(x, y - 1), p3 = P(x + 1, y - 1), p4 = P(x + 1, y), p5 = P(x + 1, y + 1);
-        const p6 = P(x, y + 1), p7 = P(x - 1, y + 1), p8 = P(x - 1, y), p9 = P(x - 1, y - 1);
+      let nd = 0;
+      for (let k = 0; k < n; k++) {
+        const i = live[k];
+        const p2 = s[i - W], p3 = s[i - W + 1], p4 = s[i + 1], p5 = s[i + W + 1];
+        const p6 = s[i + W], p7 = s[i + W - 1], p8 = s[i - 1], p9 = s[i - W - 1];
         const B = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9;
         if (B < 2 || B > 6) continue;
-        const seq = [p2, p3, p4, p5, p6, p7, p8, p9, p2];
-        let A = 0; for (let k = 0; k < 8; k++) if (!seq[k] && seq[k + 1]) A++;
+        const A = (p3 & ~p2) + (p4 & ~p3) + (p5 & ~p4) + (p6 & ~p5) + (p7 & ~p6) + (p8 & ~p7) + (p9 & ~p8) + (p2 & ~p9);
         if (A !== 1) continue;
-        if (pass === 0 ? (p2 * p4 * p6 || p4 * p6 * p8) : (p2 * p4 * p8 || p2 * p6 * p8)) continue;
-        del.push(y * w + x);
+        if (pass === 0 ? ((p2 & p4 & p6) | (p4 & p6 & p8)) : ((p2 & p4 & p8) | (p2 & p6 & p8))) continue;
+        del[nd++] = i;
       }
-      if (del.length) { changed = true; for (const i of del) s[i] = 0; }
+      if (nd) {
+        changed = true;
+        for (let k = 0; k < nd; k++) s[del[k]] = 0;
+        let m = 0; for (let k = 0; k < n; k++) if (s[live[k]]) live[m++] = live[k];
+        n = m;
+      }
     }
   }
-  return s;
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) { const o = (y + 1) * W + 1, r = y * w; for (let x = 0; x < w; x++) out[r + x] = s[o + x]; }
+  return out;
 }
 
 export function median(arr) {

@@ -12,11 +12,11 @@ import json, os, re, shutil, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSION = '1.2'
+VERSION = '1.3'
 PORT = int(os.environ.get('MEZUZAH_SCAN_PORT', '17345'))
 ALLOWED = {'https://moamar2458.github.io'}
 LOCAL = re.compile(r'^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$')
-DPIS = [150, 200, 300, 400, 600, 1200]
+DPIS = [75, 100, 150, 200, 300, 400, 600, 1200]
 
 scan_lock = threading.Lock()
 speak_lock = threading.Lock()
@@ -253,8 +253,32 @@ def list_scanners(fresh=False):
     return lst
 
 
-def scan(device, dpi):
+_glass = {}
+
+
+def glass_of(device):
+    # the size of the scanner glass in mm (asked once): scanimage -A prints "-x 0..215.9mm" and "-y 0..297mm"
+    if device not in _glass:
+        size = (215.9, 297.0)
+        try:
+            out = subprocess.run(['scanimage'] + (['-d', device] if device else []) + ['-A'], capture_output=True, timeout=30).stdout.decode('utf8', 'replace')
+            x = re.search(r'-x\s+[\d.]+\.\.([\d.]+)mm', out)
+            y = re.search(r'-y\s+[\d.]+\.\.([\d.]+)mm', out)
+            if x and y:
+                size = (float(x.group(1)), float(y.group(1)))
+        except Exception:
+            pass
+        _glass[device] = size
+    return _glass[device]
+
+
+def scan(device, dpi, region=None):
+    # region: the part of the glass to scan, as parts of its width / height (x0, y0, x1, y1 in 0..1), or None for all of it
     base = ['scanimage', '--format=png', f'--resolution={dpi}']
+    if region:
+        gw, gh = glass_of(device)
+        x0, y0, x1, y1 = region
+        base += ['-l', f'{x0 * gw:.1f}', '-t', f'{y0 * gh:.1f}', '-x', f'{(x1 - x0) * gw:.1f}', '-y', f'{(y1 - y0) * gh:.1f}']
     if device:
         base[1:1] = ['-d', device]
     tries = [base + ['--mode', 'Gray', '--source', 'Flatbed'], base + ['--mode', 'Gray'], base]
@@ -341,7 +365,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(403, {'ok': False, 'error': 'not allowed'})
         u = urlparse(self.path)
         if u.path == '/status':
-            return self.json(200, {'ok': True, 'app': 'mezuzah-scan-helper', 'version': VERSION, 'sane': has_sane(), 'busy': scan_lock.locked(), 'voice': voice_ready()})
+            return self.json(200, {'ok': True, 'app': 'mezuzah-scan-helper', 'version': VERSION, 'sane': has_sane(), 'busy': scan_lock.locked(), 'voice': voice_ready(), 'region': True})
         if u.path == '/hw':
             return self.json(200, {'ok': True, **hardware()})
         if u.path == '/scanners':
@@ -382,6 +406,15 @@ class Handler(BaseHTTPRequestHandler):
         dpi = int(body.get('dpi') or 600)
         dpi = dpi if dpi in DPIS else 600
         device = str(body.get('device') or '')
+        region = None
+        try:
+            r = body.get('region')
+            if r:
+                v = [min(1.0, max(0.0, float(r[k]))) for k in ('x0', 'y0', 'x1', 'y1')]
+                if v[2] - v[0] > 0.03 and v[3] - v[1] > 0.03:
+                    region = v
+        except Exception:
+            region = None
         known = list_scanners()
         if device and not any(d['id'] == device for d in known):
             known = list_scanners(True)
@@ -390,7 +423,7 @@ class Handler(BaseHTTPRequestHandler):
         if not scan_lock.acquire(blocking=False):
             return self.json(409, {'ok': False, 'error': 'The scanner is busy'})
         try:
-            png = scan(device, dpi)
+            png = scan(device, dpi, region)
         except Exception as e:
             return self.json(500, {'ok': False, 'error': str(e)})
         finally:

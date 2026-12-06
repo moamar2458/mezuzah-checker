@@ -1,7 +1,7 @@
 // The whole check, from photo pixels to a list of places for the sofer to look at.
-import { segment } from './segment.js';
+import { segment, quickLook } from './segment.js';
 import { align } from './align.js';
-import { inspectLetter } from './problems.js';
+import { inspectLetter, gapBrightness, gapKind, klafAround } from './problems.js';
 import { normalizeMask, maskFromLabels, viewCrop, toBytes } from './crop.js';
 import { predict } from './nn.js';
 import { LETTERS, LETTER_INDEX, LETTER_NAMES } from './reference.js';
@@ -83,6 +83,13 @@ function edgeBlur(norm) {
   return contrast / (2.5 * g);
 }
 
+/** By the text: which part of the gaps between neighbouring letters are gaps between words (about 1 in 5 in a mezuzah). */
+function wordGapShare(ref) {
+  if (!ref || ref.length < 50) return 0;
+  const words = ref.filter((r) => r.wordStart).length;
+  return Math.max(0.05, Math.min(0.6, (words - 22) / (ref.length - 22)));
+}
+
 /** Brightness of the klaf (85% of the picture is darker than this). */
 function paperLevel(rgba) {
   const hist = new Uint32Array(256);
@@ -101,29 +108,28 @@ export function analyze(rgbaIn, wIn, hIn, opts) {
   // 0. find the klaf and cut it out straight: nothing outside it (cloth, case, table) is checked
   // the frame the sofer set by hand (or the whole photo) comes first
   const found = opts.quad ? (opts.quad.whole ? { full: true, quad: null, cover: 1 } : { quad: opts.quad, full: false, cover: null }) : opts.noKlaf ? null : findKlaf(rgbaIn, wIn, hIn);
-  let rgba = rgbaIn, w = wIn, h = hIn;
   const whole = [[0, 0], [wIn, 0], [wIn, hIn], [0, hIn]];
-  if ((found && !found.full) || Math.max(wIn, hIn) > maxSide) ({ rgba, w, h } = warpQuad(rgbaIn, wIn, hIn, found && !found.full ? found.quad : whole, maxSide));
+  const src = found && !found.full ? found.quad : whole;
   const klaf = { found: !!(found && !found.full), quad: found && !found.full ? found.quad : null, cover: found ? found.cover : null };
+  // a quick look at a small copy: how bright the klaf is, how much the writing is turned, how tall the letters are
+  let small = warpQuad(rgbaIn, wIn, hIn, src, 1200, { gray: true });
+  let look = quickLook(small.gray, small.w, small.h);
+  if ((!look.H || look.H < 10) && Math.max(wIn, hIn) > 1800) { // tiny letters in the small copy (the klaf is far away): look at a bigger one
+    small = warpQuad(rgbaIn, wIn, hIn, src, 2400, { gray: true });
+    look = quickLook(small.gray, small.w, small.h);
+  }
+  const paper = paperLevel(small.rgba);
+  let rgba = small.rgba, w = small.w, h = small.h;
   let qbase = {};
   const retake = (kind, note, extra = {}) => ({ ok: false, retake: kind, rgba, w, h, issues: [], klaf, quality: { ...qbase, warnings: [{ kind, note }] }, ...extra });
-
   // too dark to see the ink well
-  const paper = paperLevel(rgba);
-  // the frame sits just outside the klaf edge: paint that thin border like the klaf, so no cloth or table is checked
-  if (klaf.found) {
-    const b = Math.max(3, Math.round(Math.max(w, h) * 0.006));
-    for (let y = 0; y < h; y++) {
-      const edgeRow = y < b || y >= h - b;
-      for (let x = 0; x < w; x++) {
-        if (!edgeRow && x >= b && x < w - b) { x = w - b - 1; continue; }
-        const i = (y * w + x) * 4; rgba[i] = rgba[i + 1] = rgba[i + 2] = paper;
-      }
-    }
-  }
   if (paper < 60) return retake('dark', T('The photo is too dark. Add light (no direct flash glare on the klaf) and take it again.', 'התמונה חשוכה מדי. הוסף אור (בלי ברק ישיר של פלאש על הקלף) וצלם שוב.'));
 
-  const seg = segment(rgba, w, h, { edgeBand: klaf.found ? 0.02 : 0 });
+  // the klaf itself, cut out straight and level in one step. The frame sits just outside the klaf edge:
+  // that thin border is painted like the klaf, so no cloth or table is checked.
+  const full = warpQuad(rgbaIn, wIn, hIn, src, maxSide, { gray: true, angle: opts.noDeskew ? 0 : look.angle, borderFrac: klaf.found ? 0.006 : 0, paper });
+  ({ rgba, w, h } = full);
+  const seg = segment({ w, h, d: full.gray }, w, h, { wordFrac: wordGapShare(ref), edgeBand: klaf.found ? 0.02 : 0, rgba, angle: opts.noDeskew ? 0 : look.angle, letterGuess: look.H ? (look.H * full.scale) / small.scale : 0 });
   if (!seg.ok) return retake('notext', T('The klaf or its letters could not be found. Lay the klaf flat on a dark plain cloth, fill the frame with it, and take the photo again.', 'לא נמצאו הקלף או האותיות. הנח את הקלף שטוח על בד כהה וחלק, מלא איתו את המסגרת וצלם שוב.'));
   const quality = photoQuality(seg);
   quality.klaf = klaf; qbase = { blurRatio: quality.blurRatio, blurPx: quality.blurPx, blurRel: quality.blurRel, letterHeightPx: seg.H };
@@ -201,7 +207,13 @@ export function analyze(rgbaIn, wIn, hIn, opts) {
     } else if (s.op === 'B') {
       const [g1, g2] = s.i.map((i) => letters[i]);
       const x = (Math.min(g1.x0, g2.x0) + Math.max(g1.x1, g2.x1)) / 2, y = (Math.min(g1.y0, g2.y0) + Math.max(g1.y1, g2.y1)) / 2;
-      add(x, y, Math.max(g1.x1, g2.x1) - Math.min(g1.x0, g2.x0), T(`Letter ${name(ref[s.j[0]].ch)} seems broken into two pieces (word ${word(s.j[0])}) - check`, `האות ${name(ref[s.j[0]].ch)} נראית שבורה לשני חלקים (מילה ${word(s.j[0])}) - לבדוק`), 'broken', { refIndex: s.j[0], li: s.i[0], label: ref[s.j[0]].ch, ...gapPoint(seg, g1.ids, g2.ids, g1, g2) });
+      // two pieces for one letter of the text: a break only where the klaf shows between them.
+      // Thin pale ink that the black/white cut split is not a break (a light mark when it is very pale).
+      const both = { x0: Math.min(g1.x0, g2.x0), y0: Math.min(g1.y0, g2.y0), x1: Math.max(g1.x1, g2.x1), y1: Math.max(g1.y1, g2.y1) };
+      const gap = gapBrightness(seg, both, g1.ids, g2.ids, klafAround(seg, both)), gk = gapKind(gap, H, sens);
+      const extra = { refIndex: s.j[0], li: s.i[0], label: ref[s.j[0]].ch, gap: gap.v, gapW: gap.width, ...gapPoint(seg, g1.ids, g2.ids, g1, g2) };
+      if (gk === 'break') add(x, y, Math.max(g1.x1, g2.x1) - Math.min(g1.x0, g2.x0), T(`Letter ${name(ref[s.j[0]].ch)} seems broken into two pieces (word ${word(s.j[0])}) - check`, `האות ${name(ref[s.j[0]].ch)} נראית שבורה לשני חלקים (מילה ${word(s.j[0])}) - לבדוק`), 'broken', extra);
+      else if (gk === 'pale') add(x, y, Math.max(g1.x1, g2.x1) - Math.min(g1.x0, g2.x0), T(`The ink of ${name(ref[s.j[0]].ch)} is very thin and pale in one place (word ${word(s.j[0])}) - check that the letter is not broken`, `הדיו של ה־${ref[s.j[0]].ch} דק ובהיר מאוד במקום אחד (מילה ${word(s.j[0])}) - לבדוק שהאות לא נפסקת`), 'thin', extra);
     } else if (s.op === 'M') {
       const g = letters[s.i[0]], r = ref[s.j[0]];
       const [x, y, rr] = center(g);
@@ -223,6 +235,13 @@ export function analyze(rgbaIn, wIn, hIn, opts) {
     }
   });
 
+  // Dozens of spacing marks mean the word spacing could not be measured in this photo – not dozens of problems.
+  { const sp = issues.filter((is) => is.kind === 'space');
+    if (sp.length > 8) {
+      for (const is of sp) issues.splice(issues.indexOf(is), 1);
+      quality.warnings.push({ kind: 'spacing', note: T('The spaces between words could not be measured well in this photo, so spacing was not checked.', 'לא ניתן היה למדוד היטב את הרווחים בין המילים בתמונה הזאת, ולכן הריווח לא נבדק.') });
+    } }
+
   // the big view of each letter (for spots the sofer marked, and for the review list)
   for (const g of letters) if (!(g.op === 'I' && g.tiny)) g.zoom = viewCrop(seg.gray, g, ZOOM);
   const toView = (g, x, y) => { const q = viewSquare(g); return [(x - q.left) / q.side, (y - q.top) / q.side]; };
@@ -237,8 +256,8 @@ export function analyze(rgbaIn, wIn, hIn, opts) {
     inspected++; if (res.strokeW < 6) lowRes++;
     for (const sp of res.spots) {
       let note = sp.note + (g.op === 'M' ? T(` (${ch}, word ${ref[g.ref].wordText})`, ` (${ch}, מילה ${ref[g.ref].wordText})`) : '');
-      const at = sp.kind === 'pieces' ? piecePoint(seg, g) : { px: sp.x, py: sp.y };
-      add(sp.x, sp.y, H * 0.35, note, sp.kind, { li: gi, label: ch ? [...ch][0] : null, ...at });
+      const at = sp.pid ? piecePoint(seg, g, sp.pid) : { px: sp.x, py: sp.y };
+      add(sp.x, sp.y, H * 0.35, note, sp.kind, { li: gi, label: ch ? [...ch][0] : null, ...at, ...(sp.gap !== undefined ? { gap: sp.gap, gapW: sp.gapW } : {}) });
     }
   }
 
@@ -447,13 +466,12 @@ function gapPoint(seg, idsA, idsB, boxA, boxB) {
   for (const [x1, y1] of a) for (const [x2, y2] of b) { const d = (x1 - x2) ** 2 + (y1 - y2) ** 2; if (d < best) { best = d; p = [(x1 + x2) / 2, (y1 + y2) / 2]; } }
   return p ? { px: p[0], py: p[1] } : {};
 }
-/** Where a letter made of several pieces is split: between its biggest piece and the nearest other piece. */
-function piecePoint(seg, g) {
-  if (!g.ids || g.ids.length < 2) return { px: (g.x0 + g.x1) / 2, py: (g.y0 + g.y1) / 2 };
-  const count = new Map();
-  for (let y = g.y0; y <= g.y1; y++) for (let x = g.x0; x <= g.x1; x++) { const l = seg.labels[y * seg.w + x]; if (g.ids.includes(l)) count.set(l, (count.get(l) || 0) + 1); }
-  const main = [...count.entries()].sort((a, b) => b[1] - a[1])[0][0];
-  return gapPoint(seg, [main], g.ids.filter((i) => i !== main), g, g);
+/** Where a letter made of several pieces is split: between the piece `pid` and the rest of the letter. */
+function piecePoint(seg, g, pid) {
+  const rest = (g.ids || []).filter((i) => i !== pid);
+  if (!rest.length) return { px: (g.x0 + g.x1) / 2, py: (g.y0 + g.y1) / 2 };
+  const p = gapPoint(seg, rest, [pid], g, g);
+  return p.px === undefined ? { px: (g.x0 + g.x1) / 2, py: (g.y0 + g.y1) / 2 } : p;
 }
 /** Where two letters that are one blob of ink join: the narrowest column in the middle part of the blob. */
 function joinPoint(seg, g) {

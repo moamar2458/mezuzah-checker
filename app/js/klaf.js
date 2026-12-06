@@ -23,19 +23,33 @@ function smallGray(rgba, w, h, side) {
   return { w: sw, h: sh, d: g, sx: w / sw, sy: h / sh };
 }
 
+/** Max (or min) of every pixel's neighbourhood (2r+1 square), in two passes over lines. */
 function filter(img, r, useMax) {
   const { w, h, d } = img;
   const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
-  const pick = useMax ? Math.max : Math.min;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    let m = d[y * w + x];
-    for (let k = Math.max(0, x - r); k <= Math.min(w - 1, x + r); k++) m = pick(m, d[y * w + k]);
-    tmp[y * w + x] = m;
+  const n = Math.max(w, h), K = 2 * r + 1;
+  const line = new Float32Array(n), L = new Float32Array(n), R = new Float32Array(n), res = new Float32Array(n);
+  const sgn = useMax ? 1 : -1; // a minimum is the maximum of the negated values
+  const run = (len) => {
+    // running maximum from the left and from the right inside blocks of K (van Herk / Gil-Werman)
+    for (let i = 0; i < len; i++) L[i] = i % K === 0 ? line[i] : (line[i] > L[i - 1] ? line[i] : L[i - 1]);
+    for (let i = len - 1; i >= 0; i--) R[i] = i === len - 1 || (i + 1) % K === 0 ? line[i] : (line[i] > R[i + 1] ? line[i] : R[i + 1]);
+    for (let i = 0; i < len; i++) {
+      const a = i - r < 0 ? 0 : i - r, b = i + r > len - 1 ? len - 1 : i + r;
+      // the window [a, b] is at most K wide: it lies in one block, or in two neighbouring blocks
+      res[i] = ((a / K) | 0) === ((b / K) | 0) && a % K !== 0 ? Math.max(R[a], L[b]) : (a % K === 0 ? L[b] : Math.max(R[a], L[b]));
+    }
+  };
+  for (let y = 0; y < h; y++) {
+    const o = y * w;
+    for (let x = 0; x < w; x++) line[x] = sgn * d[o + x];
+    run(w);
+    for (let x = 0; x < w; x++) tmp[o + x] = sgn * res[x];
   }
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    let m = tmp[y * w + x];
-    for (let k = Math.max(0, y - r); k <= Math.min(h - 1, y + r); k++) m = pick(m, tmp[k * w + x]);
-    out[y * w + x] = m;
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) line[y] = sgn * tmp[y * w + x];
+    run(h);
+    for (let y = 0; y < h; y++) out[y * w + x] = sgn * res[y];
   }
   return { ...img, d: out };
 }
@@ -247,32 +261,81 @@ export function homography(quad, ow, oh) {
 }
 
 /**
- * Cut the quad out of the picture and make it a straight rectangle (longest side at most maxSide).
- * Returns { rgba, w, h }.
+ * Cut the quad out of the picture and make it a straight, level rectangle – in one step, so the picture is
+ * sampled only once and stays sharp.
+ *   maxSide  the longest side of the result
+ *   opt.angle   the writing is turned by this much (radians): the result is turned back, so the lines are level
+ *   opt.border / opt.borderFrac  a band along the edge (pixels / part of the longest side) painted like the klaf (opt.paper, 0..255)
+ *   opt.gray    also return the grey picture (Float32Array) used for checking
+ * A picture much bigger than the result (a 1200 dpi scan) is averaged down (2×2, 3×3…) instead of skipping pixels,
+ * so thin lines do not break up – and the result is the same in every browser.
+ * Returns { rgba, w, h, gray?, scale } (scale = result pixels per picture pixel).
  */
-export function warpQuad(rgba, w, h, quad, maxSide = 3200) {
+export function warpQuad(rgba, w, h, quad, maxSide = 3200, opt = {}) {
   const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-  let ow = Math.max(d(quad[0], quad[1]), d(quad[3], quad[2]));
-  let oh = Math.max(d(quad[0], quad[3]), d(quad[1], quad[2]));
-  const s = Math.min(1, maxSide / Math.max(ow, oh));
-  ow = Math.max(8, Math.round(ow * s)); oh = Math.max(8, Math.round(oh * s));
-  const [a, b, c, dd, e, f, g, hh] = homography(quad, ow, oh);
+  const qw = Math.max(d(quad[0], quad[1]), d(quad[3], quad[2]));
+  const qh = Math.max(d(quad[0], quad[3]), d(quad[1], quad[2]));
+  let s = Math.min(1, maxSide / Math.max(qw, qh));
+  const f = Math.max(1, Math.ceil(1 / s / 1.25 - 1e-9)); // samples per result pixel, each way
+  if (f > 1) s = Math.min(s, 1 / f);
+  const ow = Math.max(8, Math.round(qw * s)), oh = Math.max(8, Math.round(qh * s));
+  const [a, b, c, dd, e, ff, g, hh] = homography(quad, ow, oh);
   const out = new Uint8ClampedArray(ow * oh * 4);
+  const gray = opt.gray ? new Float32Array(ow * oh) : null;
+  const ang = opt.angle || 0, cs = Math.cos(ang), sn = Math.sin(ang), cx = ow / 2, cy = oh / 2;
+  const B = opt.border || (opt.borderFrac ? Math.max(3, Math.round(Math.max(ow, oh) * opt.borderFrac)) : 0), paper = opt.paper === undefined ? 255 : opt.paper;
+  const wm = w - 1.001, hm = h - 1.001, w4 = w * 4;
+  const inv = 1 / (f * f);
+  const offs = new Float64Array(f); for (let k = 0; k < f; k++) offs[k] = (k + 0.5) / f - 0.5;
   for (let y = 0; y < oh; y++) {
-    const yc = y + 0.5;
+    const o0 = y * ow;
     for (let x = 0; x < ow; x++) {
-      const xc = x + 0.5;
-      const z = g * xc + hh * yc + 1;
-      const u = Math.min(w - 1.001, Math.max(0, (a * xc + b * yc + c) / z - 0.5));
-      const v = Math.min(h - 1.001, Math.max(0, (dd * xc + e * yc + f) / z - 0.5));
-      const x0 = u | 0, y0 = v | 0, fx = u - x0, fy = v - y0;
-      const i00 = (y0 * w + x0) * 4, i10 = i00 + 4, i01 = i00 + w * 4, i11 = i01 + 4;
-      const o = (y * ow + x) * 4;
-      for (let k = 0; k < 3; k++) {
-        out[o + k] = (rgba[i00 + k] * (1 - fx) + rgba[i10 + k] * fx) * (1 - fy) + (rgba[i01 + k] * (1 - fx) + rgba[i11 + k] * fx) * fy;
+      // this result pixel, turned around the middle of the result
+      const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+      let xc = cx + dx * cs - dy * sn, yc = cy + dx * sn + dy * cs;
+      const o = (o0 + x) * 4;
+      if (B && (xc < B || yc < B || xc > ow - B || yc > oh - B)) {
+        out[o] = out[o + 1] = out[o + 2] = paper; out[o + 3] = 255;
+        if (gray) gray[o0 + x] = paper;
+        continue;
       }
-      out[o + 3] = 255;
+      if (xc < 0) xc = 0; else if (xc > ow) xc = ow;
+      if (yc < 0) yc = 0; else if (yc > oh) yc = oh;
+      // where this pixel falls in the picture
+      const iz = 1 / (g * xc + hh * yc + 1);
+      const U = (a * xc + b * yc + c) * iz, V = (dd * xc + e * yc + ff) * iz;
+      let r0 = 0, g0 = 0, b0 = 0;
+      if (f === 1) {
+        let u = U - 0.5, v = V - 0.5;
+        if (u < 0) u = 0; else if (u > wm) u = wm;
+        if (v < 0) v = 0; else if (v > hm) v = hm;
+        const x0 = u | 0, y0 = v | 0, fx = u - x0, fy = v - y0;
+        const i = (y0 * w + x0) * 4, j = i + w4;
+        const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+        r0 = rgba[i] * w00 + rgba[i + 4] * w10 + rgba[j] * w01 + rgba[j + 4] * w11;
+        g0 = rgba[i + 1] * w00 + rgba[i + 5] * w10 + rgba[j + 1] * w01 + rgba[j + 5] * w11;
+        b0 = rgba[i + 2] * w00 + rgba[i + 6] * w10 + rgba[j + 2] * w01 + rgba[j + 6] * w11;
+      } else {
+        // the average of f × f places inside this result pixel. Inside one pixel the map is (nearly) a straight
+        // one: how far the picture moves for one result pixel to the right (Ux, Vx) and one down (Uy, Vy).
+        const ax = (a - g * U) * iz, ay = (b - hh * U) * iz, bx = (dd - g * V) * iz, by = (e - hh * V) * iz;
+        const Ux = ax * cs + ay * sn, Vx = bx * cs + by * sn, Uy = ay * cs - ax * sn, Vy = by * cs - bx * sn;
+        const safe = U > f + 2 && V > f + 2 && U < w - f - 2 && V < h - f - 2;
+        for (let sy = 0; sy < f; sy++) {
+          const oy = offs[sy], ub = U + oy * Uy, vb = V + oy * Vy;
+          for (let sx = 0; sx < f; sx++) {
+            const ox = offs[sx];
+            let u = (ub + ox * Ux) | 0, v = (vb + ox * Vx) | 0;
+            if (!safe) { if (u < 0) u = 0; else if (u > w - 1) u = w - 1; if (v < 0) v = 0; else if (v > h - 1) v = h - 1; }
+            const i = (v * w + u) * 4;
+            r0 += rgba[i]; g0 += rgba[i + 1]; b0 += rgba[i + 2];
+          }
+        }
+        r0 *= inv; g0 *= inv; b0 *= inv;
+      }
+      out[o] = r0; out[o + 1] = g0; out[o + 2] = b0; out[o + 3] = 255;
+      if (gray) gray[o0 + x] = 0.299 * r0 + 0.587 * g0 + 0.114 * b0;
     }
   }
-  return { rgba: out, w: ow, h: oh };
+  return { rgba: out, w: ow, h: oh, gray, scale: s };
 }

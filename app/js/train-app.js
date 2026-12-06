@@ -13,6 +13,13 @@ let real = []; // [{label, x: Uint8Array}]
 let startModel = null, resultModel = null;
 const log = (s) => { $('log').textContent += s + '\n'; };
 
+// The ‹ button: exactly one page back – to the page of the app this page was opened from (or the app, when opened by itself).
+$('backBtn').addEventListener('click', (e) => {
+  let fromApp = false;
+  try { fromApp = !!document.referrer && new URL(document.referrer).origin === location.origin; } catch { /* no referrer */ }
+  if (fromApp && history.length > 1) { e.preventDefault(); history.back(); }
+});
+
 function showCounts() {
   const c = {}; for (const s of real) c[s.label] = (c[s.label] || 0) + 1;
   $('libInfo').textContent = T(`${real.length} real letters from mezuzot.`, `${real.length} אותיות אמיתיות ממזוזות.`);

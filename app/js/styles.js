@@ -19,6 +19,7 @@ const FONT_WEIGHT = 4; // a font letter counts like this many real letters
 export function pool(x) {
   const out = new Float32Array(256);
   const k = x instanceof Uint8Array ? 1 / 255 : 1;
+  if (x.length === 256) { for (let i = 0; i < 256; i++) out[i] = x[i] * k; return out; } // already 16×16
   for (let y = 0; y < 16; y++) for (let xx = 0; xx < 16; xx++) {
     const i = y * 64 + xx * 2;
     out[y * 16 + xx] = ((x[i] + x[i + 1] + x[i + 32] + x[i + 33]) / 4) * k;
@@ -27,25 +28,37 @@ export function pool(x) {
 }
 const dist = (a, b) => { let s = 0; for (let i = 0; i < 256; i++) s += Math.abs(a[i] - b[i]); return s / 256; };
 
+/** Add library letters to the running sums: sums = { style: { letter: { sum: Float32Array(256), n } } }. */
+export function addToSums(sums, samples) {
+  for (const s of samples) {
+    if (!s.style || !s.label || !s.x) continue;
+    const st = (sums[s.style] = sums[s.style] || {});
+    const e = (st[s.label] = st[s.label] || { sum: new Float32Array(256), n: 0 });
+    const v = pool(s.x);
+    for (let i = 0; i < 256; i++) e.sum[i] += v[i];
+    e.n += 1;
+  }
+  return sums;
+}
+
 /**
  * Build the prototypes. font: { by: { letter: Float32Array(1024) }, sfd: {...} } (may be empty),
- * samples: [{ label, x: Uint8Array(1024), style }] from the library.
+ * samples: [{ label, x: Uint8Array(1024), style }] from the library – or their running sums (addToSums).
  * Returns { style: { letter: { p: Float32Array(256), n } } }
  */
 export function buildPrototypes(font = {}, samples = []) {
-  const acc = {};
-  const add = (st, label, v, w) => {
-    const s = (acc[st] = acc[st] || {});
-    const e = (s[label] = s[label] || { sum: new Float32Array(256), n: 0 });
-    for (let i = 0; i < 256; i++) e.sum[i] += v[i] * w;
-    e.n += w;
-  };
-  for (const [st, letters] of Object.entries(font || {})) for (const [label, x] of Object.entries(letters)) add(st, label, pool(x), FONT_WEIGHT);
-  for (const s of samples) if (s.style && s.label && s.x) add(s.style, s.label, pool(s.x), 1);
+  const sums = Array.isArray(samples) ? addToSums({}, samples) : samples || {};
   const out = {};
-  for (const [st, letters] of Object.entries(acc)) {
+  for (const st of new Set([...Object.keys(font || {}), ...Object.keys(sums)])) {
     out[st] = {};
-    for (const [label, e] of Object.entries(letters)) out[st][label] = { p: e.sum.map((v) => v / e.n), n: e.n, real: e.n - (font[st] && font[st][label] ? FONT_WEIGHT : 0) };
+    const fl = (font && font[st]) || {}, sl = sums[st] || {};
+    for (const label of new Set([...Object.keys(fl), ...Object.keys(sl)])) {
+      const p = new Float32Array(256); let n = 0;
+      if (fl[label]) { const v = pool(fl[label]); for (let i = 0; i < 256; i++) p[i] += v[i] * FONT_WEIGHT; n += FONT_WEIGHT; }
+      if (sl[label]) { for (let i = 0; i < 256; i++) p[i] += sl[label].sum[i]; n += sl[label].n; }
+      for (let i = 0; i < 256; i++) p[i] /= n;
+      out[st][label] = { p, n, real: n - (fl[label] ? FONT_WEIGHT : 0) };
+    }
   }
   return out;
 }
@@ -79,21 +92,57 @@ export function guessStyle(items, protos) {
 }
 
 /**
- * Letters whose shape is far from the style's shape, much more than the other copies of the same letter in this mezuzah.
+ * A letter picture (32×32 or 16×16, 1 = ink) stretched so its ink fills a 16×16 square.
+ * A scribe may stretch a letter to fill the line (ד ה ר ת ך…): stretched like this, it looks like the usual letter again,
+ * so a long ת is not taken for a strange shape.
+ */
+export function fit16(x) {
+  const N = x.length === 256 ? 16 : 32, k = x instanceof Uint8Array ? 1 / 255 : 1, TH = 0.3;
+  let x0 = N, y0 = N, x1 = -1, y1 = -1;
+  for (let y = 0; y < N; y++) for (let xx = 0; xx < N; xx++) if (x[y * N + xx] * k > TH) { if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  const out = new Float32Array(256);
+  if (x1 < 0) return out;
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  for (let y = 0; y < 16; y++) for (let xx = 0; xx < 16; xx++) {
+    // the average of the part of the picture that falls on this square
+    const fx0 = x0 + (xx * bw) / 16, fx1 = x0 + ((xx + 1) * bw) / 16, fy0 = y0 + (y * bh) / 16, fy1 = y0 + ((y + 1) * bh) / 16;
+    let sum = 0, area = 0;
+    for (let sy = Math.floor(fy0); sy < Math.ceil(fy1); sy++) for (let sx = Math.floor(fx0); sx < Math.ceil(fx1); sx++) {
+      const wgt = (Math.min(fx1, sx + 1) - Math.max(fx0, sx)) * (Math.min(fy1, sy + 1) - Math.max(fy0, sy));
+      if (wgt > 0) { sum += x[sy * N + sx] * k * wgt; area += wgt; }
+    }
+    out[y * 16 + xx] = area ? sum / area : 0;
+  }
+  return out;
+}
+
+/**
+ * Letters with a strange shape: far from the style's shape AND far from the other copies of the same letter in this
+ * mezuzah – much more than those copies are. Stretched letters are compared after being fitted to a square (fit16).
  * items: [{ label, x, i }]. Returns [{ i, d, med }].
  */
 export function styleOutliers(items, protos, style, { max = 6 } = {}) {
   const P = protos[style];
   if (!P) return [];
   const byLabel = {};
-  for (const it of items) if (P[it.label]) (byLabel[it.label] = byLabel[it.label] || []).push({ ...it, d: dist(pool(it.x), P[it.label].p) });
+  for (const it of items) if (P[it.label]) (byLabel[it.label] = byLabel[it.label] || []).push({ ...it, f: fit16(it.x) });
   const out = [];
-  for (const list of Object.values(byLabel)) {
+  const mid = (a) => a[Math.floor(a.length / 2)];
+  for (const [label, list] of Object.entries(byLabel)) {
     if (list.length < 5) continue;
-    const ds = list.map((x) => x.d).sort((a, b) => a - b);
-    const med = ds[Math.floor(ds.length / 2)];
-    const mad = ds.map((d) => Math.abs(d - med)).sort((a, b) => a - b)[Math.floor(ds.length / 2)] || 0.005;
-    for (const x of list) if (x.d > med + 6 * 1.4826 * mad && x.d > med * 1.8 && x.d > 0.12) out.push({ i: x.i, d: x.d, med });
+    const Pf = fit16(P[label].p);
+    // the usual shape of this letter in this mezuzah itself (the middle value of every square)
+    const own = new Float32Array(256), col = new Float32Array(list.length);
+    for (let p = 0; p < 256; p++) { for (let q = 0; q < list.length; q++) col[q] = list[q].f[p]; own[p] = mid(col.slice().sort()); }
+    for (const x of list) { x.d = dist(x.f, Pf); x.o = dist(x.f, own); }
+    const ds = list.map((x) => x.d).sort((a, b) => a - b), os = list.map((x) => x.o).sort((a, b) => a - b);
+    const med = mid(ds), mad = mid(ds.map((d) => Math.abs(d - med)).sort((a, b) => a - b)) || 0.005;
+    const medO = mid(os), madO = mid(os.map((d) => Math.abs(d - medO)).sort((a, b) => a - b)) || 0.005;
+    for (const x of list) {
+      const farFromStyle = x.d > med + 6 * 1.4826 * mad && x.d > med * 1.8 && x.d > 0.12;
+      const farFromOwn = x.o > medO + 5 * 1.4826 * madO && x.o > medO * 1.7 && x.o > 0.1;
+      if (farFromStyle && farFromOwn) out.push({ i: x.i, d: x.d, med });
+    }
   }
   return out.sort((a, b) => b.d / b.med - a.d / a.med).slice(0, max);
 }
@@ -111,8 +160,9 @@ function partName(L, side) {
 const ADJ = { short: ['shorter', ['קצר', 'קצרה', 'קצרים']], long: ['longer', ['ארוך', 'ארוכה', 'ארוכים']], thin: ['thinner', ['דק', 'דקה', 'דקים']], thick: ['thicker', ['עבה', 'עבה', 'עבים']] };
 const adjHe = (a, g) => ADJ[a][1][g === 'f' ? 1 : g === 'p' ? 2 : 0];
 /** [{ side, kind: 'short'|'long'|'thin'|'thick', size }] – the clearest differences first. */
-function shapeDiffs(x, P) {
-  const a = x.length === 256 ? x : pool(x), TH = 0.35;
+function shapeDiffs(xIn, PIn) {
+  const a = fit16(xIn), P = fit16(PIn), TH = 0.35; // both fitted to a square: a stretched letter is not "longer"
+
   const bands = { top: [0, 4, 0, 16, 'h'], bottom: [12, 16, 0, 16, 'h'], left: [3, 16, 0, 4, 'v'], right: [3, 16, 12, 16, 'v'] };
   const out = [];
   for (const [side, [y0, y1, x0, x1, dir]] of Object.entries(bands)) {

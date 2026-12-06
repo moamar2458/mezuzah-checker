@@ -589,3 +589,15 @@ header { position: sticky; }
 .trash-list li { border: 1px solid var(--line); border-radius: 6px; padding: 10px; margin: 0 0 8px; background: var(--card, transparent); }
 .trash-list .row { margin-top: 6px; }
 .hist-del { float: inline-end; background: none; border: 0; min-height: 0; width: auto; padding: 0 6px; font-size: 16px; }
+
+/* 1.0.13 – the dictation microphone: red and pulsing while it listens, with a line that says so */
+.mic.rec { background: var(--red, #d00); color: #fff; border-color: var(--red, #d00); animation: mic-pulse 1.2s ease-in-out infinite; }
+@keyframes mic-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--red, #d00) 30%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .mic.rec { animation: none; } }
+.mic-st { display: inline-block; margin-inline-start: 8px; color: var(--red, #d00); font-weight: 600; }
+
+/* 1.0.13 – "a new version is ready" line */
+.update-bar { position: fixed; inset-inline: 12px; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 60; padding: 12px 14px; border-radius: 10px; border: 1.5px solid var(--edge, #8a7a55); background: var(--card, #fff); color: var(--ink, #111); font-weight: 700; box-shadow: 0 4px 18px rgba(0,0,0,.25); }
+/* 1.0.13 – a long name in a chooser never makes the page wider than the screen */
+select { max-width: 100%; }
+.field select { width: 100%; }

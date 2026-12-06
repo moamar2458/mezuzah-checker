@@ -70,23 +70,64 @@ export async function saveAiSettings(s) { await db.set('aiSettings', { ...(await
 
 const timed = (ms) => { const c = new AbortController(); const t = setTimeout(() => c.abort(), ms); return { signal: c.signal, done: () => clearTimeout(t) }; };
 
-/** Talk to Ollama: directly (on the PC) or through the PC program (phone). */
-async function ollama(path, body, ms) {
+/**
+ * Read an answer that arrives piece by piece (one JSON line per piece): onText gets the text so far, again and again.
+ * Returns the whole answer, in the shape of an answer that came at once.
+ */
+async function readPieces(res, onText) {
+  const rd = res.body.getReader(), dec = new TextDecoder();
+  let buf = '', text = '', last = null;
+  for (;;) {
+    const { value, done } = await rd.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let k;
+    while ((k = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, k).trim(); buf = buf.slice(k + 1);
+      if (!line) continue;
+      let j; try { j = JSON.parse(line); } catch { continue; }
+      if (j.error) throw new Error(j.error);
+      if (j.message && j.message.content) { text += j.message.content; try { onText(text); } catch { /* the screen moved on */ } }
+      last = j;
+    }
+  }
+  return { ...(last || {}), message: { role: 'assistant', content: text } };
+}
+
+/** Talk to Ollama: directly (on the PC) or through the PC program (phone). onText: show the answer while it is written. */
+async function ollama(path, body, ms, onText = null) {
   const s = await aiSettings();
   const route = await reach();
+  const live = !!(onText && body && body.stream);
   if (route === 'direct') {
     const t = timed(ms);
     try {
       const r = await fetch(s.url.replace(/\/+$/, '') + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: t.signal } : { signal: t.signal });
       if (!r.ok) throw new Error(`Ollama ${r.status}`);
-      return await r.json();
+      return live && r.body ? await readPieces(r, onText) : await r.json();
     } finally { t.done(); }
   }
   if (route === 'pc') {
     const r = await pcRequest('/api/ai' + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeout: ms } : { timeout: ms });
-    return r.json();
+    return live && r.body ? readPieces(r, onText) : r.json();
   }
   throw new Error('not connected');
+}
+
+/**
+ * Get Qwen ready before it is needed: loading it into memory takes about half a minute on a PC without a graphics
+ * card, so it is started when a check begins – the first answer after the check then comes that much sooner.
+ * (Nothing is asked; when Qwen is not connected, nothing happens.)
+ */
+let warmAt = 0;
+export async function aiWarm() {
+  if (Date.now() - warmAt < 5 * 60000 || busy || line.length) return;
+  warmAt = Date.now();
+  try {
+    if ((await aiStatus()).state !== 'ok') return;
+    const s = await aiSettings();
+    await ollama('/api/chat', { model: s.model, messages: [], stream: false, keep_alive: '10m', options: { num_ctx: NUM_CTX } }, 120000);
+  } catch { warmAt = 0; }
 }
 
 // ---------- one question at a time ----------
@@ -106,7 +147,7 @@ function pump() {
  * Ask Qwen. text: the question (Hebrew); images: base64 pictures; schema: JSON answer shape (or null for text);
  * now: true when the sofer is waiting for the answer. Returns the parsed JSON, or the text.
  */
-export function ask({ text, images = [], schema = null, max = 200, now = false, timeout = 900000, system = '' }) {
+export function ask({ text, images = [], schema = null, max = 200, now = false, timeout = 900000, system = '', onText = null }) {
   return new Promise((resolve, reject) => {
     line.push({ now, resolve, reject, run: async () => {
       await aiStatus();
@@ -115,8 +156,11 @@ export function ask({ text, images = [], schema = null, max = 200, now = false, 
       const FIN = 'כשאתה מזכיר אות סופית (ך ם ן ף ץ) בפני עצמה, כתוב אחריה "סופית", למשל "ך סופית".';
       msgs.push({ role: 'system', content: system ? `${system}\n${FIN}` : FIN });
       msgs.push({ role: 'user', content: text, ...(images.filter(Boolean).length ? { images: images.filter(Boolean) } : {}) });
-      const body = { model: s.model, stream: false, think: false, keep_alive: '10m', options: { temperature: 0.2, num_predict: max, num_ctx: NUM_CTX }, messages: msgs, ...(schema ? { format: schema } : {}) };
-      const r = await ollama('/api/chat', body, timeout);
+      // a plain-text answer the sofer is waiting for is shown while it is written (onText); answers in a fixed shape come at once
+      const live = !!onText && !schema;
+      const body = { model: s.model, stream: live, think: false, keep_alive: '10m', options: { temperature: 0.2, num_predict: max, num_ctx: NUM_CTX }, messages: msgs, ...(schema ? { format: schema } : {}) };
+      warmAt = Date.now();
+      const r = await ollama('/api/chat', body, timeout, live ? (t) => onText(t.trim()) : null);
       const txt = ((r && r.message && r.message.content) || '').trim();
       if (!schema) return txt;
       try { return JSON.parse(txt); } catch { return JSON.parse((txt.match(/\{[\s\S]*\}/) || ['{}'])[0]); }
@@ -226,6 +270,7 @@ function prompt(raw) {
   }
   if (item.kind === 'style') {
     return head + `האפליקציה חשבה שהכתב הוא «${item.fromName}», והסופר תיקן ל«${item.toName}».\nהנימוק של הסופר: «${item.why}»\n` +
+      (item.image ? `מצורפת תמונה: דוגמאות מהמזוזה הזאת${item.shown && item.shown.length ? ` של האותיות ${item.shown.join(', ')}` : ' של כמה אותיות'} – הסתכל בהן כדי להבין על מה הסופר מדבר.\n` : '') +
       'כתוב כלל שמסביר איך מזהים את הכתב שהסופר בחר (באיזו אות ומה בצורה שלה), בלי לכתוב את שם של אף כתב (השם נוסף לבד). verdict = "style". letters = האותיות שהסופר הזכיר (אות עברית אחת בכל פריט). kinds = ["style"]. lookAt = על מה להסתכל, במשפט קצר.';
   }
   return head + `המקום: האות ${item.letter || '?'} (לפי האפליקציה)` + (item.issueKind ? `, סוג החשד: ${KIND_HE[item.issueKind] || item.issueKind}` : '') +
@@ -297,10 +342,13 @@ export function workQueue(onDone) {
  */
 export function rulesFor(rules, is) {
   const L = is.label || null;
-  return (rules || []).filter((r) => r.verdict !== 'style'
+  const fit = (rules || []).filter((r) => r.verdict !== 'style'
     && (!r.letters.length || (L && r.letters.includes(L)))
     && (!r.kinds.length || r.kinds.includes(is.kind) || (is.kind === 'taught' && r.from && r.from.kind === 'spot'))
-    && (r.letters.length || r.kinds.length)).slice(0, 3);
+    && (r.letters.length || r.kinds.length));
+  // the closest rules first: about this very letter and this very kind of problem, then the newest
+  const score = (r) => (L && r.letters.includes(L) ? 2 : 0) + (r.kinds.includes(is.kind) ? 2 : 0) + (r.edited ? 0.5 : 0);
+  return fit.map((r, i) => ({ r, i })).sort((a, b) => score(b.r) - score(a.r) || (b.r.date || 0) - (a.r.date || 0) || a.i - b.i).slice(0, 3).map((x) => x.r);
 }
 /** Rules about telling a ktav style. */
 export const styleRules = (rules, style) => (rules || []).filter((r) => r.verdict === 'style' && (!style || (r.from && r.from.style === style)));

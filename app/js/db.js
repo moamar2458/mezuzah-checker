@@ -45,22 +45,57 @@ async function store(name, mode = 'readonly') { return (await open()).transactio
 export async function get(key) { return done((await store('kv')).get(key)); }
 export async function set(key, value) { return done((await store('kv', 'readwrite')).put(value, key)); }
 
+// Every change of the letter library raises a counter, so summaries of the library (the letter shapes of each ktav)
+// are worked out again only when the library really changed – not from the whole library at every check.
+const touched = async (name) => { if (name === 'samples') await set('samplesRev', ((await get('samplesRev')) || 0) + 1); };
+export const samplesRev = async () => (await get('samplesRev')) || 0;
+
 export async function addMany(name, items) {
   const db = await open();
-  return new Promise((resolve, reject) => {
+  const n = await new Promise((resolve, reject) => {
     const tx = db.transaction(name, 'readwrite');
     const st = tx.objectStore(name);
     for (const it of items) st.add(it);
     tx.oncomplete = () => resolve(items.length);
     tx.onerror = () => reject(tx.error);
   });
+  if (items.length) await touched(name);
+  return n;
 }
-export async function add(name, item) { return done((await store(name, 'readwrite')).add(item)); }
-export async function put(name, item) { return done((await store(name, 'readwrite')).put(item)); }
-export async function del(name, id) { return done((await store(name, 'readwrite')).delete(id)); }
+/** Save many changed records at once (one step, so it is fast). */
+export async function putMany(name, items) {
+  if (!items.length) return 0;
+  const db = await open();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(name, 'readwrite');
+    const st = tx.objectStore(name);
+    for (const it of items) st.put(it);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  await touched(name);
+  return items.length;
+}
+export async function add(name, item) { const r = await done((await store(name, 'readwrite')).add(item)); await touched(name); return r; }
+export async function put(name, item) { const r = await done((await store(name, 'readwrite')).put(item)); await touched(name); return r; }
+export async function del(name, id) { const r = await done((await store(name, 'readwrite')).delete(id)); await touched(name); return r; }
 export async function count(name) { return done((await store(name)).count()); }
+/** The keys of a table (to go over big records one at a time, each loaded only when its turn comes). */
+export async function keys(name) { return done((await store(name)).getAllKeys()); }
 export async function all(name, limit) { return done((await store(name)).getAll(null, limit)); }
-export async function clear(name) { return done((await store(name, 'readwrite')).clear()); }
+export async function clear(name) { const r = await done((await store(name, 'readwrite')).clear()); await touched(name); return r; }
+
+/** Go over a whole table one record at a time (little memory, also for a big library). fn may return false to stop. */
+export async function each(name, fn) {
+  const st = await store(name);
+  return new Promise((resolve, reject) => {
+    const req = st.openCursor();
+    req.onsuccess = () => { const c = req.result; if (!c) return resolve(); if (fn(c.value) === false) return resolve(); c.continue(); };
+    req.onerror = () => reject(req.error);
+  });
+}
+/** The first record that fits, or null (without loading the whole table). */
+export async function find(name, fits) { let hit = null; await each(name, (v) => { if (fits(v)) { hit = v; return false; } return true; }); return hit; }
 
 /** Count of sure letters per label. */
 export async function labelCounts() {

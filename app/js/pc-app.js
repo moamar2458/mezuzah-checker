@@ -16,6 +16,13 @@ const $ = (id) => document.getElementById(id);
 let code = '';
 try { code = localStorage.getItem('pairCode') || ''; } catch { /* private mode */ }
 
+// The ‹ button: exactly one page back – to the page of the app this page was opened from (or the app, when opened by itself).
+$('backBtn').addEventListener('click', (e) => {
+  let fromApp = false;
+  try { fromApp = !!document.referrer && new URL(document.referrer).origin === location.origin; } catch { /* no referrer */ }
+  if (fromApp && history.length > 1) { e.preventDefault(); history.back(); }
+});
+
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { 'x-pair-code': code, ...(opts.headers || {}) } });
   if (res.status === 401) throw Object.assign(new Error('wrong code'), { auth: true });

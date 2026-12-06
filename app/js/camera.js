@@ -130,6 +130,9 @@ export class Camera {
     const track = this.stream.getVideoTracks()[0];
     // the video frame of this very moment (used when a full photo cannot be taken, or is smaller)
     const frame = this.frame();
+    // A phone that cannot take a full photo from the live picture (iPhone): the photo is a video frame, and a hand
+    // always shakes a little – so a few frames are taken one after the other and the sharpest one is kept.
+    if (typeof ImageCapture === 'undefined') return this.sharpest(frame);
     if (typeof ImageCapture !== 'undefined') {
       try {
         const ic = new ImageCapture(track);
@@ -151,5 +154,30 @@ export class Camera {
     c.width = this.video.videoWidth; c.height = this.video.videoHeight;
     c.getContext('2d').drawImage(this.video, 0, 0);
     return c;
+  }
+
+  /** How sharp the middle of a frame is (the same measure as the "Sharp" light of the camera screen). */
+  sharpOf(frame) {
+    const S = Math.min(400, frame.width, frame.height);
+    if (!this.probe2) this.probe2 = document.createElement('canvas');
+    this.probe2.width = S; this.probe2.height = S;
+    const ctx = this.probe2.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(frame, (frame.width - S) / 2, (frame.height - S) / 2, S, S, 0, 0, S, S);
+    return sharpness(rgbaToGray(ctx.getImageData(0, 0, S, S).data, S, S));
+  }
+
+  /** The sharpest of a few frames (the first one is given), about a tenth of a second apart. */
+  async sharpest(first, more = 3) {
+    let best = first, bestV = -1;
+    try {
+      bestV = this.sharpOf(first);
+      for (let i = 0; i < more; i++) {
+        await new Promise((r) => setTimeout(r, 110));
+        if (!this.stream || !this.video.videoWidth) break;
+        const f = this.frame(), v = this.sharpOf(f);
+        if (v > bestV) { best = f; bestV = v; }
+      }
+    } catch { /* keep the first frame */ }
+    return best;
   }
 }

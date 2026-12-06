@@ -117,39 +117,58 @@ export async function probe(addr) {
   return null;
 }
 
-const settings = (dpi, gray) => `<?xml version="1.0" encoding="UTF-8"?>
+// r: the part of the glass to scan, in 1/300 inch: { x, y, w, h }
+const settings = (dpi, gray, r) => `<?xml version="1.0" encoding="UTF-8"?>
 <scan:ScanSettings xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03" xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm">
   <pwg:Version>2.0</pwg:Version>
   <pwg:ScanRegions><pwg:ScanRegion><pwg:ContentRegionUnits>escl:ThreeHundredthsOfInches</pwg:ContentRegionUnits>
-    <pwg:XOffset>0</pwg:XOffset><pwg:YOffset>0</pwg:YOffset><pwg:Width>2550</pwg:Width><pwg:Height>3508</pwg:Height></pwg:ScanRegion></pwg:ScanRegions>
+    <pwg:XOffset>${r.x}</pwg:XOffset><pwg:YOffset>${r.y}</pwg:YOffset><pwg:Width>${r.w}</pwg:Width><pwg:Height>${r.h}</pwg:Height></pwg:ScanRegion></pwg:ScanRegions>
   <pwg:InputSource>Platen</pwg:InputSource>
   <scan:ColorMode>${gray ? 'Grayscale8' : 'RGB24'}</scan:ColorMode>
   <scan:XResolution>${dpi}</scan:XResolution><scan:YResolution>${dpi}</scan:YResolution>
   <pwg:DocumentFormat>image/jpeg</pwg:DocumentFormat><scan:DocumentFormatExt>image/jpeg</scan:DocumentFormatExt>
 </scan:ScanSettings>`;
 
-/** The resolutions this scanner offers (so 1200 is not asked from a 600 dpi scanner). */
-async function resolutions(url) {
+/** What the flatbed of this scanner offers: its resolutions, and the size of the glass (in 1/300 inch). */
+async function flatbed(url) {
+  const out = { res: [], w: 2550, h: 3508 };
   try {
     const xml = (await request(`${url}/ScannerCapabilities`, { timeout: 8000 })).body.toString('utf8');
-    const platen = xml.split(/<scan:Platen>/i)[1] || xml;
-    return [...new Set([...platen.matchAll(/<scan:XResolution>(\d+)</gi)].map((m) => Number(m[1])))].sort((a, b) => a - b);
-  } catch { return []; }
+    const platen = (xml.split(/<scan:Platen>/i)[1] || xml).split(/<\/scan:Platen>/i)[0];
+    out.res = [...new Set([...platen.matchAll(/<scan:XResolution>(\d+)</gi)].map((m) => Number(m[1])))].sort((a, b) => a - b);
+    const mw = Number((platen.match(/<scan:MaxWidth>(\d+)</i) || [])[1]), mh = Number((platen.match(/<scan:MaxHeight>(\d+)</i) || [])[1]);
+    if (mw > 500 && mh > 500) { out.w = mw; out.h = mh; }
+  } catch { /* the usual values */ }
+  return out;
 }
 
-/** Scan one page from the flatbed. Returns a JPEG Buffer. */
-export async function scan(url, dpi = 600) {
-  const offered = await resolutions(url);
+/**
+ * Scan from the flatbed. region: the part of the glass to scan, as parts of its width / height
+ * ({ x0, y0, x1, y1 } in 0..1) – or nothing for the whole glass. Returns { data (JPEG), type, dpi }.
+ */
+export async function scan(url, dpi = 600, region = null) {
+  const bed = await flatbed(url), offered = bed.res;
+  // the nearest resolution the scanner has (a quick look asks for a low one; 1200 is not asked from a 600 dpi scanner)
   if (offered.length && !offered.includes(dpi)) dpi = offered.filter((r) => r <= dpi).pop() || offered[0];
+  let area = { x: 0, y: 0, w: bed.w, h: bed.h };
+  if (region) {
+    const c = (v) => Math.min(1, Math.max(0, Number(v) || 0));
+    const x = Math.round(c(region.x0) * bed.w), y = Math.round(c(region.y0) * bed.h);
+    const w = Math.max(150, Math.round((c(region.x1) - c(region.x0)) * bed.w)), h = Math.max(150, Math.round((c(region.y1) - c(region.y0)) * bed.h));
+    area = { x: Math.min(x, bed.w - 150), y: Math.min(y, bed.h - 150), w: Math.min(w, bed.w - x), h: Math.min(h, bed.h - y) };
+  }
   let job = null;
   for (const gray of [false, true]) {
     // colour first: the yellow of the klaf helps the app find its edge
-    const r = await request(`${url}/ScanJobs`, { method: 'POST', body: settings(dpi, gray), timeout: 30000 });
+    const r = await request(`${url}/ScanJobs`, { method: 'POST', body: settings(dpi, gray, area), timeout: 30000 });
     if (r.status === 201 && r.headers.location) { job = r.headers.location; break; }
     if (r.status === 503) throw new Error('The scanner is busy – try again in a moment');
   }
   if (!job) throw new Error('The scanner did not accept the scan');
-  const jobUrl = /^https?:/i.test(job) ? job : new URL(job, url).href;
+  // the scanner may answer with its own network name (HPxxxx.local), which this PC cannot always find:
+  // the job is always asked for at the address the scanner was found at
+  const jp = /^https?:/i.test(job) ? new URL(job).pathname : job;
+  const jobUrl = new URL(jp, url).href;
   // the page is ready when the scanner has scanned it (a 600 dpi page can take a minute)
   for (let i = 0; i < 90; i++) {
     const r = await request(`${jobUrl.replace(/\/+$/, '')}/NextDocument`, { timeout: 240000 });

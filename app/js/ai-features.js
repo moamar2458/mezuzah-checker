@@ -23,25 +23,28 @@ export function placeText({ letter, word, line, seen }) {
 const q = (t) => String(t || '').replace(/([א-ת])["“”]([א-ת])/g, '$1״$2').replace(/"/g, '״');
 const rulesText = (rules, max = 12) => (rules || []).slice(-max).map((r, i) => `${i + 1}. ${r.letters && r.letters.length ? `(אות ${r.letters.join(', ')}) ` : ''}${q(r.rule)} [${r.verdict === 'kosher' ? 'כשר' : r.verdict === 'mehudar' ? 'הידור' : r.verdict === 'style' ? 'כתב' : 'פסול'}]`).join('\n');
 
-/** Item 6 + 11: what may be wrong in this place (short), and how serious it looks: 1 light, 2 medium, 3 serious. */
+/**
+ * Item 6 + 11: what may be wrong in this place (short), and how serious it looks: 1 light, 2 medium, 3 serious.
+ * The question is short and has no example sentences: a small model copies an example instead of looking at the picture.
+ */
 export async function explainSpot({ image, letter, word, line, seen, note, kindHe, rules, base = 2 }) {
   const r = await ask({
-    system: SOFER, images: [image], max: 90,
+    system: `${SOFER}\n${KNOWN}`, images: [image], max: 60,
     schema: { type: 'object', properties: { why: { type: 'string' }, level: { type: 'integer', enum: [1, 2, 3] } }, required: ['why', 'level'] },
-    text: `בתמונה: מקום במזוזה שהאפליקציה סימנה לבדיקה (במרכז התמונה).\n` + placeText({ letter, word, line, seen }) +
-      `האפליקציה חושדת: ${q(kindHe || '')}${note ? ` – «${q(note)}»` : ''}.\n` +
-      (rules && rules.length ? `כללים שהסופר לימד שמתאימים למקום הזה:\n${rulesText(rules, 4)}\n` : '') +
-      'הסתכל בתמונה. כתוב ב־why משפט אחד קצר (עד 14 מילים) שמתאר מה רואים במקום עצמו – איזה חלק של האות ומה קורה בו, ' +
-      'למשל "הרגל של הה״א קרובה מאוד לגג" או "יש נקודה לבנה בתוך הגג של הבי״ת". אל תחזור על מילות האפליקציה. ' +
-      `level: 3 = עלול לפסול (נגיעה, אות חסרה או שבורה, סדק), 2 = לא ברור, 1 = קל או עניין של יופי (צורת כתב, רווח). בדרך כלל לסוג הזה: ${base}.`,
+    text: `בתמונה, במרכז (בין ארבע הפינות האדומות): ${letter ? `האות ${letter}` : 'מקום במזוזה'}${word ? ` מהמילה «${q(word)}»` : ''}${line ? `, שורה ${line}` : ''}.\n` +
+      (seen && seen !== letter ? `הבינה של האפליקציה רואה כאן צורה שדומה ל־${seen}.\n` : '') +
+      `החשד של האפליקציה: ${q(kindHe || '')}${note ? ` – «${q(note)}»` : ''}.\n` +
+      (rules && rules.length ? `כללים של הסופר למקום כזה:\n${rulesText(rules, 3)}\n` : '') +
+      'why = משפט אחד קצר (עד 10 מילים) במילים שלך: מה רואים בתמונה במקום החשוד עצמו – באיזה חלק של האות, ומה קורה שם. ' +
+      `level = 3 אם זה עלול לפסול, 2 אם לא ברור, 1 אם קל או עניין של יופי (בדרך כלל לחשד כזה: ${base}).`,
   });
   return { why: String(r.why || '').trim().slice(0, 160), level: [1, 2, 3].includes(r.level) ? r.level : 2 };
 }
 
 /** Item 8: the sofer's own question about a place, answered with his rules. */
-export function askSpot({ image, question, letter, word, line, seen, note, rules }) {
+export function askSpot({ image, question, letter, word, line, seen, note, rules, onText }) {
   return ask({
-    system: SOFER, images: [image], max: 160, now: true,
+    system: SOFER, images: [image], max: 160, now: true, onText,
     text: `בתמונה: מקום במזוזה (במרכז). האפליקציה כתבה: «${q(note || '')}».\n` + placeText({ letter, word, line, seen }) +
       (rules && rules.length ? `הכללים שהסופר לימד (השתמש בהם בתשובה, וציין איזה כלל):\n${rulesText(rules)}\n` : 'לסופר עוד אין כללים.\n') +
       `השאלה של הסופר: «${q(question)}»\nענה ב־1 עד 3 משפטים קצרים, לפי מה שרואים בתמונה ולפי הכללים. אם לא רואים בבירור – אמור זאת.`,
@@ -82,9 +85,9 @@ export async function guessLetter({ image }) {
 }
 
 /** Item 7: a short summary of the check for the customer. */
-export function customerSummary({ customer, item, date, verdict, notes, answers, business, nextDate }) {
+export function customerSummary({ customer, item, date, verdict, notes, answers, business, nextDate, onText }) {
   return ask({
-    system: SOFER, max: 180, now: true,
+    system: SOFER, max: 180, now: true, onText,
     text: 'כתוב הודעה קצרה ומנומסת ללקוח על בדיקת המזוזה שלו (2 עד 4 משפטים), שאפשר להדפיס או לשלוח בוואטסאפ. ' +
       'אל תמציא דברים שלא כתובים כאן, ואל תכתוב על דברים שאין עליהם מידע. בלי כותרות ובלי סימני עיצוב.\n' +
       (customer ? `שם הלקוח: ${q(customer)}\n` : '') + (item ? `המזוזה: ${q(item)}\n` : '') + `תאריך הבדיקה: ${date}\n` +
@@ -161,8 +164,9 @@ export function helpSections(question, n = 3) {
   return [...pick].sort((a, b) => a - b).map((i) => SECTIONS[i]).join('\n\n');
 }
 /** Item 15: how to do something in the app – answered from the parts of the app's guide that fit the question. */
-export function helpAnswer(question) {
+export function helpAnswer(question, onText) {
   return ask({
+    onText,
     system: `אתה העזרה של אפליקציית "בודק מזוזות". המשתמש הוא סופר שלא מכיר מחשבים. ענה בעברית פשוטה, בצעדים קצרים וממוספרים (עד 5), ` +
       `ורק לפי המדריך הזה. אם משהו לא כתוב במדריך – אמור שאינך בטוח. כתוב את שמות הכפתורים בדיוק כמו במדריך.\n\n${helpSections(question)}`,
     text: q(question), max: 180, now: true,
@@ -220,9 +224,9 @@ export async function sameHand({ image, scribe }) {
 }
 
 /** Item 14: explain to a student why the sofer answered what he answered about this place. */
-export function teachStudent({ image, letter, answer, note, rules }) {
+export function teachStudent({ image, letter, answer, note, rules, onText }) {
   return ask({
-    system: SOFER, images: [image], max: 170, now: true,
+    system: SOFER, images: [image], max: 170, now: true, onText,
     text: `תלמיד שלומד לבדוק מזוזות מסתכל בתמונה${letter ? ` של האות ${letter}` : ''}. המקום המסומן בעיגול הוא המקום שנבדק.\n` +
       (answer ? `הסופר ענה על המקום הזה: ${answer}${note ? ` – «${q(note)}»` : ''}.\n` : 'הסופר עוד לא ענה על המקום הזה.\n') +
       (rules && rules.length ? `הכללים שהסופר לימד:\n${rulesText(rules, 8)}\n` : '') +

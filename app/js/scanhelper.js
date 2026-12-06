@@ -15,7 +15,7 @@ export async function scanHelperStatus(fresh = false) {
   try {
     const r = await fetch(SCAN_URL + '/status', { signal: t.signal, cache: 'no-store' });
     const j = await r.json();
-    last = { at: Date.now(), ok: !!(j && j.ok && j.app === 'mezuzah-scan-helper'), sane: !!(j && j.sane), voice: !!(j && j.voice) };
+    last = { at: Date.now(), ok: !!(j && j.ok && j.app === 'mezuzah-scan-helper'), sane: !!(j && j.sane), voice: !!(j && j.voice), region: !!(j && j.region) };
   } catch { last = { at: Date.now(), ok: false, sane: false, voice: false }; }
   finally { t.done(); }
   return last;

@@ -1,6 +1,6 @@
 // Find text lines, letters and words on the photo of the klaf.
 import {
-  rgbaToGray, normalizeLight, otsu, binarize, components, estimateSkew, rotateRGBA, median,
+  normalizeLight, otsu, binarize, components, estimateSkew, median,
 } from './imageproc.js';
 
 const fit = (pts) => {
@@ -25,12 +25,11 @@ const robustFit = (pts) => {
   return f;
 };
 
-function binarizeImage(rgba, w, h, letterGuess) {
-  const gray = rgbaToGray(rgba, w, h);
+function binarizeImage(gray, letterGuess) {
   const norm = normalizeLight(gray, letterGuess);
-  const t = otsu(norm, 3);
-  const mask = binarize(norm, Math.min(t, 200));
-  return { gray, norm, mask };
+  const t = Math.min(otsu(norm, 3), 200);
+  const mask = binarize(norm, t);
+  return { gray, norm, mask, t };
 }
 
 /** Typical letter body height/width from the components. */
@@ -45,29 +44,49 @@ function letterScale(comps) {
   return { H, W, A, body };
 }
 
-export function segment(rgbaIn, w, h, opts = {}) {
-  let letterGuess = Math.max(12, Math.min(w, h) / 35);
-  // pass 1: find skew
-  let { mask } = binarizeImage(rgbaIn, w, h, letterGuess);
-  let cc = components(mask);
-  let sc = letterScale(cc.comps);
-  if (sc) letterGuess = sc.H;
+/**
+ * A first quick look, on a small copy of the klaf: how much the writing is turned (radians),
+ * and how tall the letters are (in pixels of the small copy; null when no letters were found).
+ * The full-size picture is then cut out already level, so it is sampled only once.
+ */
+export function quickLook(gray, w, h) {
+  const { mask } = binarizeImage({ w, h, d: gray }, Math.max(12, Math.min(w, h) / 35));
+  const cc = components(mask);
+  const sc = letterScale(cc.comps);
+  let m = mask;
   // only use letter-sized blobs for the skew estimate (ignore klaf edges, table, shadows)
   if (sc) {
     const keep = new Uint8Array(cc.comps.length + 1);
     for (const c of cc.comps) keep[c.id] = c.h < 2.5 * sc.H && c.w < 4 * sc.W && c.area > 0.05 * sc.A ? 1 : 0;
     const m2 = new Uint8Array(w * h);
     for (let i = 0; i < m2.length; i++) m2[i] = keep[cc.labels[i]];
-    mask = { w, h, d: m2 };
+    m = { w, h, d: m2 };
   }
-  const angle = opts.noDeskew ? 0 : estimateSkew(mask);
-  const rgba = Math.abs(angle) > 0.002 ? rotateRGBA(rgbaIn, w, h, angle) : rgbaIn;
+  let angle = estimateSkew(m);
+  // a finer look around the best angle
+  angle = estimateSkew(m, 0.2, 0.04, angle);
+  return { angle, H: sc ? sc.H : null, letters: sc ? sc.body.length : 0 };
+}
 
-  // pass 2: on the straightened image
-  const bin = binarizeImage(rgba, w, h, letterGuess);
-  cc = components(bin.mask);
-  sc = letterScale(cc.comps);
+/**
+ * gray: the klaf, already cut out and level ({ w, h, d: Float32Array }).
+ * opts: { letterGuess (letter height in pixels, from the quick look), angle (what was turned back, for the report),
+ *         rgba (the same picture in colour, handed on), edgeBand }
+ */
+export function segment(grayIn, w, h, opts = {}) {
+  const gray = grayIn.d ? grayIn : { w, h, d: grayIn };
+  const angle = opts.angle || 0, rgba = opts.rgba || null;
+  const letterGuess = opts.letterGuess || Math.max(12, Math.min(w, h) / 35);
+  const bin = binarizeImage(gray, letterGuess);
+  let cc = components(bin.mask);
+  let sc = letterScale(cc.comps);
   if (!sc || sc.body.length < 10) return { ok: false, reason: 'no-text', angle, rgba, w, h };
+  // the guess of the letter size was far off (no quick look, or it failed): even the light out again with the real size
+  if (!opts.letterGuess || sc.H > letterGuess * 1.6 || sc.H < letterGuess / 1.6) {
+    const again = binarizeImage(gray, sc.H);
+    const cc2 = components(again.mask), sc2 = letterScale(cc2.comps);
+    if (sc2 && sc2.body.length >= 10) { bin.norm = again.norm; bin.mask = again.mask; bin.t = again.t; cc = cc2; sc = sc2; }
+  }
   const { H, W, A } = sc;
 
   // drop dust and very large blobs (klaf border, table, shadows)
@@ -165,8 +184,8 @@ export function segment(rgbaIn, w, h, opts = {}) {
         const endsHigh = c.y1 < g.y1 - 0.2 * gh; // or a piece over a base, cut off by a crack
         return ov >= 0.75 * c.w && c.area < 0.6 * g.mainArea && (startsLow || endsHigh);
       });
-      if (host) { host.ids.push(c.id); host.parts++; grow(host, c); }
-      else groups.push({ ids: [c.id], x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, mainArea: c.area, parts: 1, tags: 0, bridge: !!c.bridge, bridgeAt: c.bridgeAt, line: li });
+      if (host) { host.ids.push(c.id); host.pids.push(c.id); host.parts++; grow(host, c); }
+      else groups.push({ ids: [c.id], pids: [c.id], x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, mainArea: c.area, parts: 1, tags: 0, bridge: !!c.bridge, bridgeAt: c.bridgeAt, line: li });
       if (c.bridge && host) { host.bridge = true; host.bridgeAt = host.bridgeAt || c.bridgeAt; }
     }
     for (const c of small) {
@@ -180,7 +199,7 @@ export function segment(rgbaIn, w, h, opts = {}) {
         best.ids.push(c.id); grow(best, c);
         // above the line = a crown (tag); inside the line = a small piece cut off the letter
         const [top] = bandAt(L, c.cx);
-        if (c.cy > top + 0.15 * H && c.area > 0.02 * A) best.parts++; else best.tags++;
+        if (c.cy > top + 0.15 * H && c.area > 0.02 * A) { best.parts++; best.pids.push(c.id); } else best.tags++;
       }
     }
     // how wide is each letter inside the writing line itself (ignoring ל's raised head, tails and crowns)?
@@ -206,15 +225,20 @@ export function segment(rgbaIn, w, h, opts = {}) {
     L.letters[i].gapBefore = L.letters[i - 1].bx0 - L.letters[i].bx1;
     gaps.push(L.letters[i].gapBefore);
   }
-  // best split of all gaps into two groups (Otsu on the sorted gap sizes)
+  // best split of all gaps into two groups (Otsu on the sorted gap sizes).
+  // The text says about how many gaps are between words (opts.wordFrac), so the split is only looked for around
+  // that share: broken letters or specks (many tiny gaps) can then not pull the split far away.
   const sg = Float64Array.from(gaps).sort();
   let t = 0.35 * W, bestV = -1;
   const tot = sg.reduce((a, b) => a + b, 0);
+  const share = opts.wordFrac || 0;
+  const iLo = share ? Math.floor(sg.length * (1 - Math.min(0.9, share * 1.7))) : 0;
+  const iHi = share ? Math.ceil(sg.length * (1 - share * 0.5)) : sg.length;
   let sumLo = 0;
   for (let i = 0; i < sg.length - 1; i++) {
     sumLo += sg[i];
     const nLo = i + 1, nHi = sg.length - nLo;
-    if (sg[i + 1] - sg[i] < 1e-9) continue;
+    if (sg[i + 1] - sg[i] < 1e-9 || nLo < iLo || nLo > iHi) continue;
     const v = nLo * nHi * (sumLo / nLo - (tot - sumLo) / nHi) ** 2;
     if (v > bestV) { bestV = v; t = (sg[i] + sg[i + 1]) / 2; }
   }
@@ -239,7 +263,7 @@ export function segment(rgbaIn, w, h, opts = {}) {
   });
 
   return {
-    ok: true, angle, rgba, w, h, gray: bin.gray, norm: bin.norm, mask: bin.mask, labels: cc.labels,
+    ok: true, angle, rgba, w, h, gray: bin.gray, norm: bin.norm, mask: bin.mask, inkT: bin.t, labels: cc.labels,
     comps: cc.comps, lines, letters, stray, H, W, A, wordGap,
   };
 }

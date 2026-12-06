@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { execFile } from 'node:child_process';
+import zlib from 'node:zlib';
 import { LETTERS, LETTER_INDEX } from '../app/js/reference.js';
 import { modelTrusted, MIN_REAL } from '../app/js/pipeline.js';
 import { printedCheck } from '../app/js/fraud.js';
@@ -69,6 +70,8 @@ async function hardware() {
   }
   return { ok: true, ram: os.totalmem(), cpus: os.cpus().length, gpus };
 }
+// a number that changes whenever the customers / mezuzot change: a phone that already has this number does not ask for the list again
+let recordsRev = Date.now();
 function mergeRecords(b) {
   let n = 0;
   for (const kind of ['customers', 'items']) {
@@ -78,7 +81,7 @@ function mergeRecords(b) {
       if (!mine || (r.updated || 0) > (mine.updated || 0)) { records[kind][r.uid] = r; n++; }
     }
   }
-  if (n) fs.writeFileSync(recordsFile, JSON.stringify(records, null, 1));
+  if (n) { fs.writeFileSync(recordsFile, JSON.stringify(records, null, 1)); recordsRev++; }
   return n;
 }
 const stateFile = path.join(DATA, 'state.json');
@@ -201,11 +204,25 @@ async function listScanners(fresh = false) {
   return list;
 }
 let scanning = false;
-async function scanPage(device, dpi) {
+const glassSize = new Map(); // device → [width, height] of its glass in mm (asked once)
+async function glassOf(device) {
+  if (glassSize.has(device)) return glassSize.get(device);
+  let size = [215.9, 297];
+  try {
+    const out = String(await run('scanimage', [...(device ? ['-d', device] : []), '-A'], { timeout: 30000 }));
+    const x = out.match(/-x\s+[\d.]+\.\.([\d.]+)mm/), y = out.match(/-y\s+[\d.]+\.\.([\d.]+)mm/);
+    if (x && y) size = [Number(x[1]), Number(y[1])];
+  } catch { /* the usual size */ }
+  glassSize.set(device, size);
+  return size;
+}
+/** region: the part of the glass to scan ({ x0, y0, x1, y1 } as parts of its width / height), or nothing for all of it. */
+async function scanPage(device, dpi, region = null) {
   if (scanning) throw new Error('The scanner is busy');
   scanning = true;
   try {
     const base = ['--format=png', `--resolution=${dpi}`];
+    if (region) { const [gw, gh] = await glassOf(device); base.push('-l', (region.x0 * gw).toFixed(1), '-t', (region.y0 * gh).toFixed(1), '-x', ((region.x1 - region.x0) * gw).toFixed(1), '-y', ((region.y1 - region.y0) * gh).toFixed(1)); }
     if (device) base.unshift('-d', device);
     try { return await run('scanimage', [...base, '--mode', 'Gray']); }
     catch (e) { if (e.killed) throw e; return await run('scanimage', base); } // this scanner has no "Gray" mode
@@ -286,7 +303,14 @@ function readBody(req, limit = 80e6) {
   return new Promise((resolve, reject) => {
     const chunks = []; let size = 0;
     req.on('data', (c) => { size += c.length; if (size > limit) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
-    req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch (e) { reject(e); } });
+    req.on('end', () => {
+      try {
+        let buf = Buffer.concat(chunks);
+        // the phone packs big messages (a check with its photo and letters) so they travel faster
+        if (/gzip/i.test(req.headers['content-encoding'] || '')) buf = zlib.gunzipSync(buf, { maxOutputLength: 400e6 });
+        resolve(JSON.parse(buf.toString('utf8') || '{}'));
+      } catch (e) { reject(e); }
+    });
     req.on('error', reject);
   });
 }
@@ -296,7 +320,7 @@ async function api(req, res, p) {
   const user = config.users.find((u) => u.code === String(req.headers['x-pair-code'] || '').toUpperCase());
   if (!user) return send(res, 401, { error: 'Wrong or missing pairing code' });
   const m = req.method;
-  if (p === '/api/ping') return send(res, 200, { ok: true, server: 'mezuzah-pc', letters: library.length, model: state.currentModel, role: user.role, name: user.name, spots: spotsVer, scan: user.role === 'owner', pdf: tools.pdf && user.role === 'owner' });
+  if (p === '/api/ping') return send(res, 200, { ok: true, server: 'mezuzah-pc', letters: library.length, model: state.currentModel, role: user.role, name: user.name, spots: spotsVer, scan: user.role === 'owner', pdf: tools.pdf && user.role === 'owner', gzip: true, records: recordsRev, scanRegion: true });
   if (p === '/api/marks' && m === 'POST') { const b = await readBody(req, 2e6); const r = setMarks(b, user, safeId(b.device)); return send(res, r.error ? 400 : 200, r); }
   if (p === '/api/spots' && m === 'GET') return send(res, 200, Object.values(marks).map(({ uid, label, zoom, marks: mk }) => ({ uid, label, zoom, marks: mk })));
 
@@ -339,7 +363,11 @@ async function api(req, res, p) {
   }
   if (p === '/api/scan' && m === 'POST' && user.role === 'owner') {
     const b = await readBody(req, 1e4);
-    const dpi = [150, 200, 300, 400, 600, 800, 1200].includes(Number(b.dpi)) ? Number(b.dpi) : 600;
+    const dpi = [75, 100, 150, 200, 300, 400, 600, 800, 1200].includes(Number(b.dpi)) ? Number(b.dpi) : 600;
+    // a part of the glass (after a quick look found where the klaf lies): parts of the width / height, 0..1
+    const f = (v) => Math.min(1, Math.max(0, Number(v)));
+    const rg = b.region && [b.region.x0, b.region.y0, b.region.x1, b.region.y1].every((v) => Number.isFinite(Number(v))) ? { x0: f(b.region.x0), y0: f(b.region.y0), x1: f(b.region.x1), y1: f(b.region.y1) } : null;
+    const region = rg && rg.x1 - rg.x0 > 0.03 && rg.y1 - rg.y0 > 0.03 ? rg : null;
     const dev = typeof b.device === 'string' && /^[\w:.\-\/@%=?&+,\[\] ]{1,200}$/.test(b.device) ? b.device : '';
     if (dev.startsWith('escl:')) {
       // only a scanner that was found or typed in – never any address a page sends
@@ -347,12 +375,12 @@ async function api(req, res, p) {
       if (!known) return send(res, 400, { error: 'Unknown scanner – look for scanners again' });
       if (scanning) return send(res, 409, { error: 'The scanner is busy' });
       scanning = true;
-      try { const r = await escl.scan(known.url, dpi); log(`Scanned a page over Wi-Fi (${r.dpi} dpi).`); return send(res, 200, r.data, r.type); }
+      try { const r = await escl.scan(known.url, dpi, region); log(`Scanned ${region ? 'the klaf area' : 'a page'} over Wi-Fi (${r.dpi} dpi).`); return send(res, 200, r.data, r.type); }
       catch (e) { return send(res, 500, { error: e.message }); }
       finally { scanning = false; }
     }
     if (!tools.scan) return send(res, 400, { error: 'no-sane' });
-    try { const png = await scanPage(dev, dpi); log(`Scanned a page (${dpi} dpi).`); return send(res, 200, png, 'image/png'); }
+    try { const png = await scanPage(dev, dpi, region); log(`Scanned ${region ? 'the klaf area' : 'a page'} (${dpi} dpi).`); return send(res, 200, png, 'image/png'); }
     catch (e) { return send(res, 500, { error: e.killed ? 'The scanner took too long' : (e.text || e.message) }); }
   }
   // the local AI (Ollama + Qwen on this PC), for the phone: only these two calls are passed on
@@ -361,7 +389,10 @@ async function api(req, res, p) {
     const body = m === 'POST' ? JSON.stringify(await readBody(req, 20e6)) : null;
     try {
       const r = await fetch(`${OLLAMA}${p.slice(7)}`, { method: m, headers: body ? { 'Content-Type': 'application/json' } : {}, body, signal: AbortSignal.timeout(m === 'POST' ? 900000 : 4000) });
-      return send(res, r.status, Buffer.from(await r.arrayBuffer()), 'application/json');
+      // passed on piece by piece, so an answer the sofer waits for appears on the phone while Qwen writes it
+      res.writeHead(r.status, { 'Content-Type': r.headers.get('content-type') || 'application/json', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+      if (r.body) for await (const chunk of r.body) res.write(chunk);
+      return res.end();
     } catch { return send(res, 502, { error: 'The local AI (Ollama) is not running on the PC' }); }
   }
   if (p === '/api/pdf' && m === 'POST') {
@@ -537,7 +568,7 @@ const server = http.createServer(async (req, res) => {
       if (req.headers.origin === 'https://moamar2458.github.io') {
         res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
         res.setHeader('Vary', 'Origin');
-        res.setHeader('Access-Control-Allow-Headers', 'x-pair-code, content-type');
+        res.setHeader('Access-Control-Allow-Headers', 'x-pair-code, content-type, content-encoding');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
         res.setHeader('Access-Control-Max-Age', '86400');
         // Chrome asks before a web page may talk to a program on this computer (Private / Local Network Access)

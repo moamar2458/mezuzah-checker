@@ -54,12 +54,16 @@ export function trainModel({ data, labels, real, epochs = 8, startModel = null, 
 
   const t0 = Date.now();
   let lastAcc = 0, lastConf = {};
+  // Training stops by itself when more rounds no longer help: the best round is kept. When a round does not improve
+  // the test letters, the steps are made smaller once; when the next round does not improve either, training is done.
+  let best = { acc: -1, json: null, conf: {}, round: 0 }, flat = 0, rounds = 0;
+  const MAX_STEPS = 16000; // letters looked at in one round (a big library is covered over several rounds)
   for (let ep = 0; ep < epochs; ep++) {
     // real letters count three times as much as font letters
     const order = [];
     for (const i of train) { order.push(i); if (real[i]) order.push(i, i); }
     shuffle(order);
-    if (ep === Math.floor(epochs * 0.7)) tr.lr = lr * 0.3;
+    if (order.length > MAX_STEPS) order.length = MAX_STEPS;
     let lossSum = 0, nb = 0;
     for (let b = 0; b < order.length; b += batch) {
       const ids = order.slice(b, b + batch);
@@ -67,12 +71,19 @@ export function trainModel({ data, labels, real, epochs = 8, startModel = null, 
       if (nb % 20 === 0) onMessage({ type: 'progress', epoch: ep + 1, epochs, done: b / order.length, loss: lossSum / nb, secs: (Date.now() - t0) / 1000 });
     }
     const { acc, conf } = evaluate();
-    lastAcc = acc; lastConf = conf;
-    onMessage({ type: 'epoch', epoch: ep + 1, epochs, loss: lossSum / nb, valAcc: acc, valFromReal, secs: (Date.now() - t0) / 1000 });
+    rounds = ep + 1;
+    if (acc > best.acc + 1e-4) { best = { acc, json: serializeModel(model), conf, round: rounds }; flat = 0; } else flat++;
+    const done = flat >= 2 && rounds >= 3; // two rounds without getting better: more rounds would not help
+    onMessage({ type: 'epoch', epoch: rounds, epochs: done ? rounds : epochs, loss: lossSum / nb, valAcc: acc, valFromReal, secs: (Date.now() - t0) / 1000, best: best.acc });
+    if (done) break;
+    if (flat === 1 || ep + 1 === Math.floor(epochs * 0.7)) tr.lr = Math.max(lr * 0.09, tr.lr * 0.3);
   }
-  model.meta = {
+  // the weights of the best round
+  const bestModel = best.json ? deserializeModel(best.json) : model;
+  lastAcc = best.json ? best.acc : lastAcc; lastConf = best.json ? best.conf : lastConf;
+  bestModel.meta = {
     ...(model.meta || {}), trained: new Date().toISOString(), valAcc: lastAcc, valFromReal,
-    realSamples: realIdx.length, synthSamples: count - realIdx.length, epochs, classCounts,
+    realSamples: realIdx.length, synthSamples: count - realIdx.length, epochs: rounds, bestRound: best.round, classCounts,
   };
-  return { model: serializeModel(model), valAcc: lastAcc, confusion: lastConf, meta: model.meta };
+  return { model: serializeModel(bestModel), valAcc: lastAcc, confusion: lastConf, meta: bestModel.meta };
 }

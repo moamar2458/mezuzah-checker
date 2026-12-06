@@ -132,9 +132,108 @@ export async function openImageFile(file) {
   }
 }
 
+// ---------- PDF ----------
+// A scanned page is one picture inside the PDF. Drawing the page again would shrink or stretch that picture, a little
+// differently in every browser – so the picture itself is taken out, at its full size:
+//   1. a JPEG picture is read straight from the file, exactly like a .jpg file (the same pixels in every browser);
+//   2. any other single picture is taken as the PDF reader decoded it;
+//   3. a page that is not one picture (text, drawings, a turned page) is drawn, as before.
+
+const ascii = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
+function indexOfBytes(buf, pat, from = 0, to = buf.length) {
+  outer: for (let i = from; i <= to - pat.length; i++) { for (let k = 0; k < pat.length; k++) if (buf[i + k] !== pat[k]) continue outer; return i; }
+  return -1;
+}
+function countBytes(buf, pat) { let n = 0, i = -1; while ((i = indexOfBytes(buf, pat, i + 1)) >= 0) n++; return n; }
+function lastIndexOfBytes(buf, pat, from) {
+  outer: for (let i = Math.min(from, buf.length - pat.length); i >= 0; i--) { for (let k = 0; k < pat.length; k++) if (buf[i + k] !== pat[k]) continue outer; return i; }
+  return -1;
+}
+/** Width and height of a JPEG from its header, or null. */
+function jpegSize(b) {
+  if (b[0] !== 0xff || b[1] !== 0xd8) return null;
+  let i = 2;
+  while (i + 9 < b.length) {
+    if (b[i] !== 0xff) return null;
+    const m = b[i + 1];
+    if (m === 0xff) { i++; continue; }
+    if (m >= 0xd0 && m <= 0xd9) { i += 2; continue; }
+    const len = (b[i + 2] << 8) | b[i + 3];
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { h: (b[i + 5] << 8) | b[i + 6], w: (b[i + 7] << 8) | b[i + 8], parts: b[i + 9] };
+    i += 2 + len;
+  }
+  return null;
+}
+/** Every plain JPEG picture stored in the PDF file, in file order: [{ start, end, w, h }]. */
+export function findJpegStreams(buf) {
+  const out = [], DCT = ascii('/DCTDecode'), STREAM = ascii('stream'), END = ascii('endstream'), OBJ = ascii(' obj');
+  if (indexOfBytes(buf, ascii('/Encrypt')) >= 0) return out; // a locked file: the pictures inside are scrambled
+  let at = 0;
+  for (;;) {
+    const k = indexOfBytes(buf, DCT, at);
+    if (k < 0) break;
+    at = k + DCT.length;
+    const st = indexOfBytes(buf, STREAM, k, Math.min(buf.length, k + 2000));
+    const ob = lastIndexOfBytes(buf, OBJ, k);
+    if (st < 0 || ob < 0 || k - ob > 4000) continue;
+    const dict = String.fromCharCode(...buf.subarray(ob, st));
+    if (!/\/Subtype\s*\/Image/.test(dict) || /\/DeviceCMYK|\/Decode\s*\[|\/ImageMask\s+true/.test(dict)) continue;
+    if (!/\/Filter\s*(\/DCTDecode|\[\s*\/DCTDecode\s*\])/.test(dict)) continue; // packed again in another way: not a plain JPEG
+    let start = st + STREAM.length;
+    if (buf[start] === 0x0d) start++;
+    if (buf[start] === 0x0a) start++;
+    const len = /\/Length\s+(\d+)(?!\s+\d+\s+R)/.exec(dict);
+    let end = len ? start + Number(len[1]) : -1;
+    if (end < 0 || end > buf.length || indexOfBytes(buf, END, end, Math.min(buf.length, end + 12)) < 0) {
+      end = indexOfBytes(buf, END, start);
+      if (end < 0) continue;
+      while (end > start && (buf[end - 1] === 0x0a || buf[end - 1] === 0x0d)) end--;
+    }
+    const size = jpegSize(buf.subarray(start, Math.min(end, start + 65536 * 4)));
+    if (!size || !size.w || !size.h) continue;
+    out.push({ start, end, w: size.w, h: size.h });
+    at = end;
+  }
+  return out;
+}
+
+/** Is this page just one upright picture that covers it? → { id, w, h } of that picture, else null. */
+async function onePicture(pdfjs, page) {
+  if (page.rotate % 360) return null;
+  const O = pdfjs.OPS, ops = await page.getOperatorList();
+  const no = new Set([O.showText, O.showSpacedText, O.nextLineShowText, O.nextLineSetSpacingShowText, O.paintInlineImageXObject, O.paintImageMaskXObject,
+    O.paintImageXObjectRepeat, O.paintFormXObjectBegin, O.shadingFill, O.fill, O.eoFill, O.stroke, O.fillStroke, O.eoFillStroke, O.closeStroke, O.closeFillStroke, O.closeEOFillStroke].filter((v) => v !== undefined));
+  const mul = (m, a) => [m[0] * a[0] + m[2] * a[1], m[1] * a[0] + m[3] * a[1], m[0] * a[2] + m[2] * a[3], m[1] * a[2] + m[3] * a[3], m[0] * a[4] + m[2] * a[5] + m[4], m[1] * a[4] + m[3] * a[5] + m[5]];
+  let m = [1, 0, 0, 1, 0, 0], pic = null, n = 0;
+  const st = [];
+  for (let i = 0; i < ops.fnArray.length; i++) {
+    const fn = ops.fnArray[i], a = ops.argsArray[i];
+    if (no.has(fn)) return null;
+    if (fn === O.save) st.push(m);
+    else if (fn === O.restore) m = st.pop() || m;
+    else if (fn === O.transform) m = mul(m, a);
+    else if (fn === O.paintImageXObject) { n++; pic = { id: a[0], w: a[1], h: a[2], m }; }
+  }
+  if (n !== 1 || !pic || !pic.w || !pic.h) return null;
+  const [x0, y0, x1, y1] = page.view, pw = x1 - x0, ph = y1 - y0, k = pic.m;
+  // upright, not mirrored, not squeezed, and covering (almost) the whole page
+  if (k[0] <= 0 || k[3] <= 0 || Math.abs(k[1]) > 0.002 * k[0] || Math.abs(k[2]) > 0.002 * k[3]) return null;
+  if (k[0] * k[3] < 0.85 * pw * ph) return null;
+  const sx = pic.w / k[0], sy = pic.h / k[3];
+  if (Math.abs(sx / sy - 1) > 0.02) return null;
+  return pic;
+}
+
 async function openPdf(buf) {
   let pdfjs;
   try { pdfjs = await pdfReader(); } catch { throw problem('The PDF reader could not be loaded. Connect to the internet once, or save the page as JPG.', 'לא ניתן לטעון את קורא ה-PDF. התחבר לאינטרנט פעם אחת, או שמור את הדף כ-JPG.'); }
+  // the JPEG pictures inside the file (looked for before the PDF reader takes the file's bytes)
+  let jpegs = [], plainScan = false;
+  try {
+    jpegs = findJpegStreams(buf).map((j) => ({ w: j.w, h: j.h, bytes: buf.slice(j.start, j.end) }));
+    // no fonts (so no writing) and no other pictures in the file
+    plainScan = jpegs.length === 1 && indexOfBytes(buf, ascii('/Font')) < 0 && countBytes(buf, ascii('/Subtype/Image')) + countBytes(buf, ascii('/Subtype /Image')) === 1;
+  } catch { jpegs = []; plainScan = false; }
   let doc;
   try {
     doc = await pdfjs.getDocument({ data: buf, isEvalSupported: false, enableXfa: false }).promise;
@@ -156,7 +255,39 @@ async function openPdf(buf) {
     page.cleanup();
     return c;
   };
-  return { kind: 'pdf', pages: doc.numPages, page: (i) => render(i), thumb: (i, size) => render(i, size), close: () => doc.destroy() };
+  const jpegImage = async (j) => { const im = await nativeImage(new Blob([j.bytes], { type: 'image/jpeg' })); return im.width === j.w && im.height === j.h ? im : null; };
+  /** The picture of a scanned page itself (see above), or null when the page is not one picture. */
+  const picture = async (i) => {
+    const page = await doc.getPage(i + 1);
+    // The usual scan: a file of one page that holds one JPEG picture and no writing, the page upright and shaped
+    // like the picture. Then the picture is the page – no need to let the PDF reader unpack it first (slow for a big scan).
+    if (doc.numPages === 1 && jpegs.length === 1 && plainScan && !(page.rotate % 360) && jpegs[0].w * jpegs[0].h <= MAX_PIXELS) {
+      const [x0, y0, x1, y1] = page.view, pa = (x1 - x0) / (y1 - y0), ja = jpegs[0].w / jpegs[0].h;
+      // (a nearly square picture could lie turned on the page without changing the shape: that is checked the long way)
+      if (Math.abs(pa / ja - 1) < 0.01 && Math.abs(ja - 1) > 0.025) { try { const im = await jpegImage(jpegs[0]); if (im) return im; } catch { /* the long way */ } }
+    }
+    const pic = await onePicture(pdfjs, page);
+    if (!pic || pic.w * pic.h > MAX_PIXELS) return null;
+    // 1. the JPEG file inside the PDF
+    const j = jpegs.length === doc.numPages ? jpegs[i] : jpegs.length === 1 && doc.numPages === 1 ? jpegs[0] : null;
+    if (j && j.w === pic.w && j.h === pic.h) { try { const im = await jpegImage(j); if (im) return im; } catch { /* the next way */ } }
+    // 2. the picture as the PDF reader decoded it
+    const obj = await new Promise((res) => { try { (String(pic.id).startsWith('g_') ? page.commonObjs : page.objs).get(pic.id, res); } catch { res(null); } });
+    if (!obj) return null;
+    const c = document.createElement('canvas'); c.width = obj.width; c.height = obj.height;
+    const ctx = c.getContext('2d');
+    if (obj.bitmap) { ctx.drawImage(obj.bitmap, 0, 0); return c; }
+    if (!obj.data) return null;
+    const px = obj.width * obj.height, id = ctx.createImageData(obj.width, obj.height), o = id.data, d = obj.data;
+    if (d.length === px * 4) o.set(d);
+    else if (d.length === px * 3) for (let p = 0, q = 0; p < px * 3; p += 3, q += 4) { o[q] = d[p]; o[q + 1] = d[p + 1]; o[q + 2] = d[p + 2]; o[q + 3] = 255; }
+    else if (d.length === px) for (let p = 0, q = 0; p < px; p++, q += 4) { o[q] = o[q + 1] = o[q + 2] = d[p]; o[q + 3] = 255; }
+    else return null; // (1 bit per pixel and other packings: draw the page)
+    ctx.putImageData(id, 0, 0);
+    return c;
+  };
+  const pageImage = async (i) => { let im = null; try { im = await picture(i); } catch { im = null; } return im || render(i); };
+  return { kind: 'pdf', pages: doc.numPages, page: pageImage, thumb: (i, size) => render(i, size), close: () => doc.destroy() };
 }
 
 /** A small copy of a picture (for the page list). */

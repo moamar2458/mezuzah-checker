@@ -21,20 +21,19 @@ import { parseReference } from './reference.js';
 import { b64ToU8, u8ToB64 } from './library.js';
 import { T, dateStr, dateTimeStr, translatePage, getLang, watchFinals } from './i18n.js';
 import { HE_APP } from './lang-he.js';
-import { STYLES, buildPrototypes, styleName } from './styles.js';
+import { STYLES, buildPrototypes, addToSums, styleName } from './styles.js';
+import { FONT_SHAPES } from './fontshapes.js';
 import { suggestLevel, LEVELS } from './level.js';
-import { loadFonts } from './synth.js';
-import { normalizeMask } from './crop.js';
 import { queueScanUpdate } from './sync.js';
 import { openImageFile, FileProblem } from './fileread.js';
 import { homography } from './klaf.js';
 import { readPixels, pixelMode, pixelHelp } from './pixels.js';
-import { aiStatus, learnFromWords as aiLearn, workQueue, getRules, deleteRule, pendingCount, rulesFor, styleRules, viewPng } from './ai-local.js';
+import { aiStatus, learnFromWords as aiLearn, workQueue, getRules, deleteRule, pendingCount, rulesFor, styleRules, viewPng, aiWarm } from './ai-local.js';
 import { checkShape, joinCheck } from './ai-features.js';
 import { stitchParts, joinImage } from './stitch.js';
 import { explainSpot, askSpot, guessLetter, customerSummary, reminderText, findConflicts, whichCustomer, helpAnswer } from './ai-features.js';
 import { KIND_WORDS } from './level.js';
-import { guessQuad, lineQuality, partImage } from './frame.js';
+import { guessQuad, partImage } from './frame.js';
 import { findLightSpots } from './lightcheck.js';
 import { letterInfo, shapeAlike, usualLetterH } from './spotfix.js';
 import { warpQuad } from './klaf.js';
@@ -48,7 +47,9 @@ watchFinals();
 
 const $ = (id) => document.getElementById(id);
 const ANALYSIS_MAX = 3200; // longest side of the klaf picture used for checking
-const INPUT_MAX = 4200;    // the photo is sent this big, so the klaf keeps its detail after it is cut out
+// The photo goes to the check as it is, pixel for pixel (the check itself cuts the klaf out and brings it to its
+// working size – once, the same way in every browser). Only a picture bigger than this is made smaller first.
+const INPUT_PIXELS = typeof navigator !== 'undefined' && (/iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.deviceMemory && navigator.deviceMemory <= 4)) ? 16e6 : 26e6;
 const TITLES = {
   home: T('Mezuzah Checker', 'בודק מזוזות'), camera: T('Take a photo', 'צילום'), busy: T('Checking…', 'בודק…'), report: T('Places to check', 'מקומות לבדיקה'),
   learned: T('Learned', 'נלמד'), retake: T('Take the photo again', 'צלם שוב'), review: T('Review unsure letters', 'אותיות לבדיקה'), library: T('Library & AI', 'ספרייה ובינה'), reference: T('Reference text', 'נוסח המזוזה'), history: T('History', 'היסטוריה'),
@@ -66,10 +67,27 @@ const DESKTOP = typeof matchMedia !== 'undefined' && matchMedia('(pointer: fine)
 const stack = [];
 
 // ---------- navigation ----------
+// "Back" always goes exactly one page back: the ‹ button of the app, the back button of the browser or the phone,
+// and the back swipe of the iPhone all do the same thing. An open box (big zoom, question box…) is closed first.
+const NO_RETURN = new Set(['busy', 'frame', 'retake', 'learned']); // pages nobody goes back to
+// pages that can be opened again after the browser reloads the app (coming back from the trainer or the PC page)
+const RESTORE = new Set(['who', 'kind', 'customers', 'review', 'library', 'reference', 'history', 'settings', 'rules', 'stats', 'jobs', 'trash', 'student', 'light', 'spotfix']);
+let lastReal = 'home';
+let frameLeave = null; // set while the frame page waits for the sofer: called when he leaves it with "back"
+const curScreen = () => { const c = document.querySelector('.screen:not([hidden])'); return c ? c.id : ''; };
+const ENTER = () => ({ home: refreshHome, review: openReview, library: openLibrary, reference: openReference, history: openHistory, customers: openCustomers, who: openWho, kind: openKind, trash: openTrash, rules: openRules, student: openStudent, stats: openStats, jobs: openJobs, spotfix: openSpotFix, light: openLight, settings: () => { openLibrary(); showQwenSize(); } });
 function show(id, push = true) {
-  const cur = document.querySelector('.screen:not([hidden])');
-  if (cur && cur.id === 'camera' && id !== 'camera') stopCamera();
-  if (push && cur && cur.id !== id && cur.id !== 'busy') stack.push(cur.id);
+  const cur = curScreen();
+  if (cur === 'camera' && id !== 'camera') stopCamera();
+  if (cur === 'frame' && id !== 'frame' && id !== 'busy' && frameLeave) { const f = frameLeave; frameLeave = null; f(); }
+  if (id === 'home') stack.length = 0;
+  else if (id !== 'busy') {
+    const from = NO_RETURN.has(cur) ? lastReal : cur;
+    const at = stack.lastIndexOf(id);
+    if (at >= 0) stack.length = at; // a page that is already behind us: we are going back to it
+    else if ((push || NO_RETURN.has(cur)) && from && from !== id && stack[stack.length - 1] !== from) stack.push(from);
+  }
+  if (!NO_RETURN.has(id)) lastReal = id;
   for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
   if ($('pageBar') && !['report', 'learned', 'retake', 'cert', 'compare'].includes(id)) $('pageBar').hidden = true;
   if ($('spotBox') && !$('spotBox').hidden) closeSpot();
@@ -78,15 +96,45 @@ function show(id, push = true) {
   document.body.dataset.screen = id;
   $('backBtn').hidden = id === 'home';
   window.scrollTo(0, 0);
-  const enter = { home: refreshHome, review: openReview, library: openLibrary, reference: openReference, history: openHistory, customers: openCustomers, who: openWho, kind: openKind, trash: openTrash, rules: openRules, student: openStudent, stats: openStats, jobs: openJobs, spotfix: openSpotFix, light: openLight, settings: () => { openLibrary(); showQwenSize(); } }[id];
+  const enter = ENTER()[id];
   if (enter) enter();
+  saveNav(); syncGuard();
+  if (id === 'home' && versionWaiting && !openBox()) loadNewVersion();
 }
-$('backBtn').onclick = () => show(stack.pop() || 'home', false);
+function saveNav() { try { sessionStorage.setItem('mzNav', JSON.stringify({ id: curScreen(), stack })); } catch { /* private mode */ } }
+/** The box that is open on top of the page (the last one opened), if any. */
+const BOX_CLOSE = { spotBox: 'spotClose', klafBox: 'klafClose', zoomBox: 'zoomClose', scanBox: 'scanClose', askBox: 'askClose', whyBox: 'whyClose' };
+const openBox = () => Object.keys(BOX_CLOSE).map((b) => $(b)).filter((b) => b && !b.hidden).pop() || null;
+/** One step back: close the open box, or else go to the page before this one. */
+function goBack() {
+  const box = openBox();
+  if (box) { $(BOX_CLOSE[box.id]).click(); if (!box.hidden) box.hidden = true; syncGuard(); return; }
+  if (curScreen() === 'home') return;
+  show(stack.pop() || 'home', false);
+}
+// The browser's own back button: while a page other than the main page (or a box) is open, one extra entry is kept in
+// the browser history. Pressing back takes that entry away, and the app goes one page back instead of leaving.
+let guard = !!(history.state && history.state.mz);
+function syncGuard() {
+  if (guard || (curScreen() === 'home' && !openBox())) return;
+  try { history.pushState({ mz: 1 }, ''); guard = true; } catch { /* not allowed here */ }
+}
+window.addEventListener('popstate', (e) => {
+  if (e.state && e.state.mz) { guard = true; return; } // "forward" in the browser: nothing to do
+  guard = false;
+  if ($('lockBox') && !$('lockBox').hidden) { syncGuard(); return; }
+  if (curScreen() === 'home' && !openBox()) { history.back(); return; } // back on the main page: leave the app, as asked
+  goBack(); syncGuard();
+});
+for (const b of Object.keys(BOX_CLOSE)) new MutationObserver(syncGuard).observe($(b), { attributes: true, attributeFilter: ['hidden'] });
+// coming back to the app from the trainer or the PC page, when the browser kept the page as it was: show fresh numbers
+window.addEventListener('pageshow', (e) => { if (e.persisted) { const f = ENTER()[curScreen()]; if (f) f(); } });
+$('backBtn').onclick = goBack;
 // "ראשי": from any page straight to the main page (closes any open box on the way)
 $('homeTop').onclick = () => {
-  for (const b of document.querySelectorAll('.zoom-box:not([hidden]), .klaf-box:not([hidden])')) b.hidden = true;
+  for (const b of Object.keys(BOX_CLOSE)) if (!$(b).hidden) { $(BOX_CLOSE[b]).click(); $(b).hidden = true; }
   document.body.classList.remove('no-scroll');
-  stack.length = 0; show('home', false);
+  show('home', false);
 };
 $('appVer').textContent = `${T('Version', 'גרסה')} ${self.APP_VERSION || ''}`;
 { const f = document.createElement('span'); f.className = 'foot-btns';
@@ -95,8 +143,22 @@ $('appVer').textContent = `${T('Version', 'גרסה')} ${self.APP_VERSION || ''}
   f.append(l, h); document.querySelector('.home-foot').appendChild(f); }
 document.addEventListener('click', (e) => {
   const go = e.target.closest('[data-go]');
-  if (go) { e.preventDefault(); if (go.dataset.go === 'home') stack.length = 0; show(go.dataset.go, go.dataset.go !== 'home'); }
+  if (go) { e.preventDefault(); show(go.dataset.go, go.dataset.go !== 'home'); }
 });
+
+// ---------- a new version of the app ----------
+// The app opens from its saved copy at once; a new version is fetched in the background. When it is ready it is loaded
+// right away if nothing is open (the main page), otherwise a line offers it – and it loads when the sofer is back on the main page.
+let versionWaiting = false, versionLoaded = false;
+function loadNewVersion() { if (versionLoaded) return; versionLoaded = true; location.reload(); }
+function newVersionReady() {
+  versionWaiting = true;
+  if (curScreen() === 'home' && !openBox() && $('lockBox').hidden) { loadNewVersion(); return; }
+  if ($('newVer')) return;
+  const b = document.createElement('button'); b.id = 'newVer'; b.type = 'button'; b.className = 'update-bar';
+  b.textContent = T('🔄 A new version of the app is ready – tap to load it', '🔄 גרסה חדשה של האפליקציה מוכנה – גע כדי לטעון אותה');
+  b.onclick = loadNewVersion; document.body.appendChild(b);
+}
 
 // ---------- startup ----------
 async function init() {
@@ -113,10 +175,23 @@ async function init() {
     if (!s.code && code) await saveSettings({ code, url: '' });
   }
   setts = { ...SETT_DEFAULT, ...((await db.get('setts')) || {}) };
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    const had = !!navigator.serviceWorker.controller; // (the very first visit also "changes": that is not a new version)
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) newVersionReady(); });
+  }
   await pinGate();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  // back from the trainer or the PC page (or the browser loaded the app again): open the page the sofer was on
+  let back = null;
+  try {
+    const nav = (performance.getEntriesByType('navigation')[0] || {}).type, hash = location.hash.slice(1);
+    if (RESTORE.has(hash)) { back = { id: hash, stack: [] }; history.replaceState(history.state, '', location.pathname + location.search); }
+    else if ((nav === 'back_forward' || nav === 'reload') && guard) back = JSON.parse(sessionStorage.getItem('mzNav') || 'null');
+  } catch { /* start at the main page */ }
   show('home', false);
+  const pages = back ? [...(back.stack || []), back.id].filter((x) => RESTORE.has(x)) : [];
+  if (pages.length) { stack.push('home', ...pages.slice(0, -1)); show(pages[pages.length - 1], false); }
   runSync();
   setInterval(() => { if (document.visibilityState === 'visible') runSync(); }, 60000);
   // explanations that waited for Qwen are learned as soon as it is connected
@@ -370,7 +445,7 @@ async function refreshHome() {
 }
 
 // ---------- camera ----------
-$('checkBtn').onclick = () => { state.target = null; partsReset(); show('who'); };
+$('checkBtn').onclick = () => { state.target = null; partsReset(); show('who'); aiWarm(); };
 $('learnBtn').onclick = () => startCapture('learn');
 $('learnAgain').onclick = () => startCapture('learn');
 $('retakeBtn').onclick = () => startCapture(state.mode, true);
@@ -576,6 +651,19 @@ function updatePageBar() {
  * so the letters keep their full detail. Photos without a white border stay as they are.
  */
 async function cropToKlaf(img) {
+  const box = await klafBoxOf(img);
+  if (!box) return img;
+  const W = img.width, H = img.height;
+  const X0 = box.x0 * W, Y0 = box.y0 * H, X1 = box.x1 * W, Y1 = box.y1 * H;
+  const out = document.createElement('canvas'); out.width = Math.round(X1 - X0); out.height = Math.round(Y1 - Y0);
+  out.getContext('2d').drawImage(img, X0, Y0, X1 - X0, Y1 - Y0, 0, 0, out.width, out.height);
+  return out;
+}
+/**
+ * Where the klaf lies on a scan of the scanner glass: { x0, y0, x1, y1 } as parts of the picture (0..1), with a small
+ * margin – or null when there is no white glass / lid around it (a photo), or nothing was found.
+ */
+async function klafBoxOf(img) {
   const W = img.width, H = img.height, k = Math.min(1, 700 / Math.max(W, H));
   const w = Math.max(1, Math.round(W * k)), h = Math.max(1, Math.round(H * k));
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -585,7 +673,7 @@ async function cropToKlaf(img) {
   for (let i = 0; i < w * h; i++) { const v = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) | 0; g[i] = v; hist[v]++; }
   let acc = 0, white = 0;
   for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc >= w * h * 0.1) { white = v; break; } }
-  if (white < 170) return img; // no white glass / lid around it
+  if (white < 170) return null; // no white glass / lid around it
   const bx = Math.round(w * 0.015), by = Math.round(h * 0.015); // ignore the dark edge of the scanner glass
   const rows = new Uint32Array(h), cols = new Uint32Array(w);
   for (let y = by; y < h - by; y++) for (let x = bx; x < w - bx; x++) {
@@ -594,14 +682,11 @@ async function cropToKlaf(img) {
   }
   const span = (arr, n, other) => { let a = -1, b = -1; for (let i = 0; i < n; i++) if (arr[i] > other * 0.04) { if (a < 0) a = i; b = i; } return [a, b]; };
   const [y0, y1] = span(rows, h, w), [x0, x1] = span(cols, w, h);
-  if (y0 < 0 || x0 < 0) return img;
+  if (y0 < 0 || x0 < 0) return null;
   const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
-  if (bw * bh > w * h * 0.85 || bw * bh < w * h * 0.02) return img;
+  if (bw * bh > w * h * 0.85 || bw * bh < w * h * 0.02) return null;
   const m = 0.03 * Math.max(bw, bh);
-  const X0 = Math.max(0, (x0 - m) / k), Y0 = Math.max(0, (y0 - m) / k), X1 = Math.min(W, (x1 + 1 + m) / k), Y1 = Math.min(H, (y1 + 1 + m) / k);
-  const out = document.createElement('canvas'); out.width = Math.round(X1 - X0); out.height = Math.round(Y1 - Y0);
-  out.getContext('2d').drawImage(img, X0, Y0, X1 - X0, Y1 - Y0, 0, 0, out.width, out.height);
-  return out;
+  return { x0: Math.max(0, (x0 - m) / w), y0: Math.max(0, (y0 - m) / h), x1: Math.min(1, (x1 + 1 + m) / w), y1: Math.min(1, (y1 + 1 + m) / h) };
 }
 
 // drag a saved photo / scan / PDF onto the camera screen (on the PC)
@@ -643,9 +728,9 @@ $('scanAddrGo').onclick = async () => {
 /** Where scanning goes: the scanner helper on this computer, else the paired PC program, else nowhere. */
 async function scanRoute(fresh = false) {
   const h = await scanHelperStatus(fresh);
-  if (h.ok) return { kind: 'helper', req: helperRequest, sane: h.sane };
+  if (h.ok) return { kind: 'helper', req: helperRequest, sane: h.sane, region: h.region };
   const ss = await getSettings();
-  if (ss.code && ss.scan) return { kind: 'pc', req: (p, o) => pcRequest('/api' + p, o) };
+  if (ss.code && ss.scan) return { kind: 'pc', req: (p, o) => pcRequest('/api' + p, o), region: !!ss.scanRegion };
   return null;
 }
 async function showScanHelper(route) {
@@ -685,12 +770,34 @@ $('scanGo').onclick = async () => {
   const device = $('scanDev').value, dpi = Number($('scanDpi').value);
   await db.set('scanDevice', device); await db.set('scanDpi', dpi);
   $('scanGo').disabled = true;
-  $('scanMsg').textContent = T('Scanning… (this can take a minute)', 'סורק… (זה יכול לקחת דקה)');
+  const say = (en, he) => { $('scanMsg').textContent = T(en, he); };
+  const t0 = Date.now();
   try {
     const route = await scanRoute();
     if (!route) throw new Error(T('The scanner helper is not connected', 'עוזר הסורק לא מחובר'));
-    const res = await route.req('/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device, dpi }), timeout: 300000 });
-    const img = await createImageBitmap(await res.blob());
+    const scanOnce = async (body) => createImageBitmap(await (await route.req('/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeout: 300000 })).blob());
+    let img = null;
+    // Two steps, like a scanning program: a quick look at the whole glass to find the klaf, then only the klaf at full
+    // quality. That is much faster than scanning the whole glass at 600 or 1200 dpi, and the picture is not huge.
+    if (route.region && dpi >= 300) {
+      try {
+        say('A quick look to find the klaf on the glass…', 'מבט מהיר כדי למצוא את הקלף על הזכוכית…');
+        const look = await scanOnce({ device, dpi: 75 });
+        const box = await klafBoxOf(look);
+        if (box) {
+          say('Scanning the klaf at full quality… (this can take a minute)', 'סורק את הקלף באיכות מלאה… (זה יכול לקחת דקה)');
+          img = await scanOnce({ device, dpi, region: box });
+          // the part that came back must look like what was asked for (else: the whole glass, the old way)
+          const want = ((box.x1 - box.x0) * look.width) / ((box.y1 - box.y0) * look.height), got = img.width / img.height;
+          if (Math.abs(want / got - 1) > 0.2) img = null;
+        }
+      } catch { img = null; }
+    }
+    if (!img) {
+      say('Scanning… (this can take a minute)', 'סורק… (זה יכול לקחת דקה)');
+      img = await scanOnce({ device, dpi });
+    }
+    lap(`scanned in ${Date.now() - t0} ms`);
     $('scanBox').hidden = true; $('scanMsg').textContent = '';
     stopCamera();
     process(await cropToKlaf(img));
@@ -699,36 +806,29 @@ $('scanGo').onclick = async () => {
 };
 
 // ---------- ktav style: the typical shape of each letter in each style ----------
-let fontProtosP = null;
-/** Letter shapes of the STaM fonts: Ashkenaz ≈ Beit Yosef, Sefarad ≈ Sefaradi (Velish). */
-function fontProtos() {
-  if (!fontProtosP) fontProtosP = (async () => {
-    try { await loadFonts(); } catch { return {}; }
-    const out = {}, S = 160;
-    const cv = document.createElement('canvas'); cv.width = cv.height = S;
-    const ctx = cv.getContext('2d', { willReadFrequently: true });
-    for (const [st, fam] of [['by', 'StamAshkenaz'], ['sfd', 'StamSefarad']]) {
-      out[st] = {};
-      for (const ch of LETTERS) {
-        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, S, S);
-        ctx.fillStyle = '#000'; ctx.font = `64px ${fam}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(ch, S / 2, S / 2);
-        const d = await readPixels(ctx, 0, 0, S, S);
-        let x0 = S, y0 = S, x1 = -1, y1 = -1;
-        for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (d[(y * S + x) * 4] < 128) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-        if (x1 < 0) continue;
-        const w = x1 - x0 + 1, h = y1 - y0 + 1, m = new Uint8Array(w * h);
-        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) m[y * w + x] = d[((y0 + y) * S + x0 + x) * 4] < 128 ? 1 : 0;
-        out[st][ch] = normalizeMask(m, w, h);
-      }
-    }
-    return out;
-  })();
-  return fontProtosP;
-}
+/** Letter shapes of the STaM fonts: Ashkenaz ≈ Beit Yosef, Sefarad ≈ Sefaradi (Velish). Kept as numbers (fontshapes.js). */
+const fontProtos = async () => FONT_SHAPES;
 /** Font shapes + every library letter whose mezuzah style was confirmed (so all four styles are learned from your own mezuzot). */
-async function styleProtos() {
-  const samples = (await db.all('samples')).filter((x) => x.style);
-  return buildPrototypes(await fontProtos(), samples);
+async function styleProtos() { return buildPrototypes(await fontProtos(), await styleSums()); }
+// The sums of the library letters of each ktav are kept (and saved), and worked out again from the library only when
+// the library changed in another way than by a new check – so a check does not load the whole library into memory.
+let sumsMem = null; // { rev, sums }
+async function styleSums() {
+  const rev = await db.samplesRev();
+  if (!sumsMem) sumsMem = (await db.get('styleSums')) || null;
+  if (sumsMem && sumsMem.rev === rev) return sumsMem.sums;
+  const sums = {};
+  await db.each('samples', (s) => { if (s.style) addToSums(sums, [s]); return true; });
+  sumsMem = { rev, sums }; await db.set('styleSums', sumsMem);
+  return sums;
+}
+/** Letters were just added to the library (one change): add them to the sums, instead of reading the library again. */
+async function styleSumsAdd(samples) {
+  const rev = await db.samplesRev();
+  if (!sumsMem) sumsMem = (await db.get('styleSums')) || null;
+  if (!sumsMem || sumsMem.rev !== rev - 1) return; // not up to date: worked out from the library next time
+  addToSums(sumsMem.sums, samples); sumsMem.rev = rev;
+  await db.set('styleSums', sumsMem);
 }
 
 // ---------- running the check ----------
@@ -737,12 +837,16 @@ let jobId = 0; const jobs = new Map();
 worker.onmessage = (e) => { const j = jobs.get(e.data.id); if (j) { jobs.delete(e.data.id); e.data.ok ? j.resolve(e.data.res) : j.reject(new Error(e.data.error)); } };
 const runJob = (msg, transfer) => new Promise((resolve, reject) => { const id = ++jobId; jobs.set(id, { resolve, reject }); worker.postMessage({ ...msg, id }, transfer); });
 
+// a stopwatch of the steps of the last check (for measuring speed; window.__timing)
+const lap = (name) => { try { (window.__timing = window.__timing || []).push([name, Math.round(performance.now())]); } catch { /* ignore */ } };
 async function process(img) {
   if (parts.on && !parts.joined) { addPart(img); return; }
+  try { window.__timing = []; } catch { /* ignore */ }
+  lap('start');
   show('busy', false);
   $('busyMsg').textContent = state.mode === 'learn' ? T('Finding and learning the letters…', 'מחפש ולומד את האותיות…') : T('Finding the letters and comparing with the text…', 'מחפש את האותיות ומשווה לנוסח…');
   const iw = img.width, ih = img.height;
-  const scale = Math.min(1, INPUT_MAX / Math.max(iw, ih));
+  const scale = Math.min(1, Math.sqrt(INPUT_PIXELS / (iw * ih)));
   const w = Math.round(iw * scale), h = Math.round(ih * scale);
   const c = $('work'); c.width = w; c.height = h;
   const ctx = c.getContext('2d', { willReadFrequently: true });
@@ -750,17 +854,37 @@ async function process(img) {
   // read the photo exactly (some browsers change canvas pixels for privacy – see pixels.js)
   if ((await pixelMode()) === 'bad' && !confirm(`${pixelHelp(T)}\n\n${T('Check anyway?', 'לבדוק בכל זאת?')}`)) { show('home', false); return; }
   const data = await readPixels(ctx, 0, 0, w, h);
+  lap('pixels read');
+  // The photo is handed to the background worker once. It finds the klaf at once, and the check itself starts right
+  // away with that frame – while the sofer looks at the frame page. When he presses "continue" without moving the
+  // frame, the result is already there (or nearly). If he moves the frame, the check runs again with his frame.
+  const forget = () => runJob({ type: 'forget' }).catch(() => {});
+  let found = null;
+  try { found = (await runJob({ type: 'image', rgba: data.buffer, w, h }, [data.buffer])).quad; } catch { found = null; }
+  lap('klaf found');
+  const job = { w, h, maxSide: ANALYSIS_MAX, refText: state.refText, modelJson: state.modelJson, sens: state.sens, lang: getLang(), spots: await spotMemory(), styleProtos: await styleProtos() };
+  const keyOf = (q) => (q && !q.whole ? q.map((p) => `${Math.round(p[0])},${Math.round(p[1])}`).join(' ') : 'whole');
+  const lines = (q) => runJob({ type: 'lines', quad: q }).then((r) => ({ ...r, img: { ...r.img, rgba: new Uint8ClampedArray(r.img.rgba) } }));
+  const firstQuad = found ? found.map((p) => [...p]) : { whole: true };
+  const startEarly = () => { const j = runJob({ type: 'check', ...job, quad: firstQuad }); j.catch(() => {}); return { key: keyOf(firstQuad), job: j }; };
+  // (with the "blurry part" look switched on, that look comes first: the sofer is waiting for it on the frame page)
+  let early = setts.parts ? null : startEarly();
   // the photo first, with the green frame: the sofer moves it if it is wrong (and sees a blurry or dark part)
-  const quad = await chooseFrame(img, data, w, h);
-  if (!quad) { startCapture(state.mode, true); return; }
+  const quad = await chooseFrame(img, w, h, { found, lines: (q) => { const p = lines(q); if (!early) early = startEarly(); return p; } });
+  if (quad === 'back') { forget(); return; }
+  if (!quad) { forget(); startCapture(state.mode, true); return; }
   show('busy', false);
+  lap('frame chosen');
   let res;
   try {
-    res = await runJob({ rgba: data.buffer, w, h, maxSide: ANALYSIS_MAX, refText: state.refText, modelJson: state.modelJson, sens: state.sens, lang: getLang(), spots: await spotMemory(), styleProtos: await styleProtos(), quad }, [data.buffer]);
+    res = await (early && keyOf(quad) === early.key ? early.job : runJob({ type: 'check', ...job, quad }));
   } catch (err) {
+    forget();
     alert(T('Something went wrong while checking:\n', 'משהו השתבש בבדיקה:\n') + err.message);
     show('home', false); return;
   }
+  forget();
+  lap('checked');
   res.rgba = new Uint8ClampedArray(res.rgba);
   // the full-resolution photo, for the big zoom of a marked place
   res.src = { img, scale, w, h };
@@ -784,6 +908,7 @@ async function process(img) {
   const clean = document.createElement('canvas'); clean.width = res.w; clean.height = res.h;
   clean.getContext('2d').putImageData(new ImageData(res.rgba, res.w, res.h), 0, 0);
   const photo = await new Promise((r) => clean.toBlob(r, 'image/jpeg', 0.85));
+  lap('photo packed');
   const t = state.mode === 'check' ? state.target : null;
   const scan = {
     uid: newUid(), date: Date.now(), mode: state.mode, stats: res.stats || null, issues: res.issues || [],
@@ -805,8 +930,10 @@ async function process(img) {
     res.quality = res.quality || { warnings: [] };
     for (const w of pc.warnings) res.quality.warnings.unshift({ kind: 'print', note: w.note });
   }
+  lap('print check');
   const scanId = await db.add('scans', scan);
   scan.id = scanId; state.lastScan = scan;
+  lap('check saved');
   state.compare = null;
   if (t && res.ok) {
     // the item was checked today: the next check is due in N months
@@ -824,12 +951,13 @@ async function process(img) {
   pruneHistory();
   // every checked photo adds its letters to the library automatically
   let learned = { sure: 0, unsure: 0, sureSamples: [] };
-  if (res.ok) learned = await addScanLetters(scanId, res.samples, scan.uid, scan.style.chosen);
-  // and is sent to the PC (now, or as soon as the PC can be reached)
-  await queueScan(scan, photo, learned.sureSamples);
-  runSync();
+  if (res.ok) { learned = await addScanLetters(scanId, res.samples, scan.uid, scan.style.chosen); if (learned.sure) await styleSumsAdd(learned.sureSamples); }
+  lap('letters saved');
+  // the report first; the copy for the PC is prepared and sent right after it (now, or as soon as the PC can be reached)
   if (state.mode === 'learn') showLearned(res, learned);
   else { showReport(res, learned); if (res.ok) keepOpenCheck(scan, img, res, learned); }
+  lap('report shown');
+  queueScan(scan, photo, learned.sureSamples).then(() => { lap('queued for the PC'); runSync(); }).catch(() => {});
 }
 
 async function pruneHistory() {
@@ -1006,7 +1134,7 @@ const catOf = (is) => (CATS.find((c) => c[1].includes(is.kind)) || ['other'])[0]
 let catFilter = null;
 const inCat = (is) => !okHidden(is) && (!catFilter || catOf(is) === catFilter);
 /** The places shown now (all, or only the chosen kind), as indexes into current.issues. */
-const shownIdx = () => current.issues.map((is, k) => (inCat(is) ? k : -1)).filter((k) => k >= 0);
+const shownIdx = () => (current && current.issues ? current.issues.map((is, k) => (inCat(is) ? k : -1)).filter((k) => k >= 0) : []);
 function fillCatBar() {
   const bar = $('catBar'); bar.innerHTML = '';
   const issues = (current && current.issues) || [];
@@ -1038,7 +1166,7 @@ function showReport(res, learned) {
     $('forLine').textContent = `${T('For', 'עבור')}: ${t.customer.name} – ${it.name} · ${dateStr(Date.now())} · ${T('next check about', 'הבדיקה הבאה בערך')} ${dateStr(C.addMonths(Date.now(), it.months || C.DEFAULT_MONTHS))}`;
   }
   showCustBar();
-  stack.length = 0; stack.push('home');
+  stack.length = 0; stack.push('home'); saveNav();
   const q = res.quality || { warnings: [] };
   $('qualityBox').innerHTML = '';
   for (const w of q.warnings) {
@@ -1176,7 +1304,37 @@ async function askStyleWhy(scan, from, to) {
   runSync();
   showStyleBox();
   const heName = (id) => (STYLES.find((x) => x.id === id) || {}).he || id;
-  learnFromWords({ kind: 'style', from, to, fromName: heName(from), toName: heName(to), why: scan.style.why, scanUid: scan.uid, key: `style:${scan.uid}` });
+  // Qwen gets the picture too: the letters the sofer spoke about, as they are written in this mezuzah
+  const said = lettersSaid(scan.style.why);
+  learnFromWords({ kind: 'style', from, to, fromName: heName(from), toName: heName(to), why: scan.style.why, scanUid: scan.uid, key: `style:${scan.uid}`,
+    image: lettersImage(current, said.length ? said : ['א', 'ש', 'צ', 'ע', 'ל', 'מ'], said.length ? 2 : 1), shown: said });
+}
+/** The letters a sentence speaks about: by their names (שי״ן, צדי, אלף…) or as a single letter ("ה־ש", "האות ל"). */
+function lettersSaid(text) {
+  const NAMES = { אלף: 'א', בית: 'ב', גימל: 'ג', דלת: 'ד', הא: 'ה', הי: 'ה', וו: 'ו', ואו: 'ו', זין: 'ז', חית: 'ח', טית: 'ט', יוד: 'י', כף: 'כ', למד: 'ל', מם: 'מ', נון: 'נ', סמך: 'ס', עין: 'ע', פא: 'פ', פה: 'פ', צדי: 'צ', צדיק: 'צ', קוף: 'ק', ריש: 'ר', שין: 'ש', תו: 'ת', תיו: 'ת' };
+  const out = [];
+  const words = String(text || '').replace(/["״׳'`]/g, '').split(/[^\u05d0-\u05ea]+/).filter(Boolean);
+  for (const w0 of words) {
+    const w = w0.replace(/^(וה|שה|וב|ול|ה|ו|ב|ל|ש|כ|מ)(?=.{2,})/, ''); // "השין", "ובצדי"
+    const L = NAMES[w0] || NAMES[w] || (w0.length === 1 ? w0 : w0.length === 2 && 'הבלו'.includes(w0[0]) ? w0[1] : null);
+    if (L && !out.includes(L)) out.push(L);
+  }
+  return out.slice(0, 4);
+}
+/** A small sheet with examples of some letters as they are written in this check (a picture for Qwen). */
+function lettersImage(res, letters, per = 2, S = 96) {
+  try {
+    if (!res || !res.boxes || !res.boxes.length || !res.rgba) return null;
+    if (!res.cleanCv) { res.cleanCv = document.createElement('canvas'); res.cleanCv.width = res.w; res.cleanCv.height = res.h; res.cleanCv.getContext('2d').putImageData(new ImageData(res.rgba, res.w, res.h), 0, 0); }
+    const picks = [];
+    for (const L of letters) { const all = res.boxes.filter((b) => b.op === 'M' && b.ch === L); for (let k = 0; k < Math.min(per, all.length); k++) picks.push(all[Math.floor(((k + 0.5) * all.length) / per)]); }
+    if (!picks.length) return null;
+    const cols = Math.min(picks.length, 4), rows = Math.ceil(picks.length / cols);
+    const c = document.createElement('canvas'); c.width = cols * S; c.height = rows * S;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    picks.forEach((p, i) => { const [x0, y0, x1, y1] = p.b, side = Math.max(x1 - x0, y1 - y0) * 1.5 + 6; x.drawImage(cropSquare(res.cleanCv, (x0 + x1) / 2, (y0 + y1) / 2, side, S), (i % cols) * S, Math.floor(i / cols) * S); });
+    return jpeg64(c);
+  } catch { return null; }
 }
 async function setStyle(id) {
   const scan = state.lastScan; if (!scan || !id) return;
@@ -1189,7 +1347,9 @@ async function setStyle(id) {
   if (current) current.issues = scan.issues;
   // the library keeps every style apart: re-label this mezuzah's letters
   for (const store of ['samples', 'review']) {
-    for (const it of await db.all(store)) if (it.scanUid === scan.uid && it.style !== id) { it.style = id; await db.put(store, it); }
+    const mine = [];
+    await db.each(store, (it) => { if (it.scanUid === scan.uid && it.style !== id) { it.style = id; mine.push(it); } return true; });
+    await db.putMany(store, mine);
   }
   await queueScanUpdate(scan.uid, { style: id });
   showStyleBox(); drawReport(current); fillIssueList();
@@ -1254,32 +1414,63 @@ function fillIssueList() {
     list.appendChild(li);
   });
 }
-/** Hebrew dictation into the explanation box (where the browser has speech recognition). */
+/**
+ * Hebrew dictation into a text box (where the browser has speech recognition).
+ * The microphone keeps listening until 4 seconds of silence (or until 🎤 is pressed again):
+ *  - the clock starts only when the microphone is really open (not while the browser still asks for permission);
+ *  - before the first word there are 10 seconds to start speaking;
+ *  - when the browser closes the microphone by itself in the middle (a pause, a network hiccup, the iPhone), it is opened again.
+ */
 let rec = null;
 const SILENCE_MS = 4000; // the microphone stops only after this much silence (or when 🎤 is pressed again)
+const FIRST_MS = 10000;  // time to start speaking after the microphone opened
 let recStop = null;
 function listen(inp, btn, done) {
   if (rec) { recStop(); return; }
-  let stopped = false, timer = 0, lastHeard = Date.now(), before = inp.value ? inp.value + ' ' : '';
-  const finish = () => { btn.classList.remove('rec'); rec = null; recStop = null; clearTimeout(timer); done(); };
-  const heard = () => { lastHeard = Date.now(); clearTimeout(timer); timer = setTimeout(() => recStop(), SILENCE_MS); };
-  recStop = () => { stopped = true; clearTimeout(timer); try { rec.stop(); } catch { finish(); } };
+  let stopped = false, opened = 0, lastSound = 0, spoke = false, watch = 0, fails = 0;
+  let before = inp.value ? `${inp.value.replace(/\s+$/, '')} ` : '';
+  const st = document.createElement('span'); st.className = 'mic-st small'; st.setAttribute('aria-live', 'polite'); btn.after(st);
+  const say = (t) => { st.textContent = t; };
+  const finish = () => { clearInterval(watch); btn.classList.remove('rec'); st.remove(); rec = null; recStop = null; inp.value = inp.value.replace(/\s+$/, ''); done(); };
+  recStop = () => { stopped = true; clearInterval(watch); try { rec.stop(); } catch { finish(); } };
+  const sound = () => { lastSound = Date.now(); };
+  // every quarter second: has it been quiet long enough?
+  watch = setInterval(() => {
+    if (stopped || !opened) return; // not open yet: the clock has not started
+    const now = Date.now();
+    if (spoke ? now - lastSound >= SILENCE_MS : now - opened >= FIRST_MS) recStop();
+  }, 250);
   const start = () => {
     const r = new Speech(); r.lang = 'he-IL'; r.interimResults = true; r.continuous = true;
-    r.onresult = (e) => { inp.value = before + [...e.results].map((x) => x[0].transcript).join(' '); heard(); };
-    r.onspeechstart = heard; r.onsoundstart = heard;
-    r.onerror = (e) => {
-      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { stopped = true; alert(T('The microphone is not allowed. You can also use the microphone of the keyboard.', 'אין הרשאה למיקרופון. אפשר גם להשתמש במיקרופון של המקלדת.')); }
+    r.onaudiostart = () => { if (!opened) { opened = Date.now(); lastSound = opened; say(T('Listening… (stops after 4 seconds of silence)', 'מקשיב… (נעצר אחרי 4 שניות שקט)')); } };
+    r.onresult = (e) => {
+      const t = [...e.results].map((x) => x[0].transcript.trim()).filter(Boolean).join(' ');
+      if (t) { inp.value = before + t; spoke = true; fails = 0; }
+      sound();
     };
-    // the browser sometimes stops by itself in the middle: go on listening until 4 seconds of silence
+    r.onspeechstart = sound; r.onsoundstart = sound;
+    r.onerror = (e) => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        stopped = true;
+        alert(T('The microphone is not allowed here. Allow the microphone for this site – or use the microphone of the keyboard (on an iPhone app from the home screen, only the keyboard microphone works).',
+          'אין כאן הרשאה למיקרופון. אשר את המיקרופון לאתר הזה – או השתמש במיקרופון של המקלדת (באייפון, באפליקציה ממסך הבית, עובד רק המיקרופון של המקלדת).'));
+      } else if (e.error === 'audio-capture') { stopped = true; alert(T('No microphone was found on this device.', 'לא נמצא מיקרופון במכשיר הזה.')); }
+      else if (e.error === 'network') { fails += 2; say(T('No internet for speech – trying again…', 'אין אינטרנט לזיהוי הדיבור – מנסה שוב…')); }
+    };
+    // the browser closed the microphone by itself: open it again, until there were 4 seconds of silence
     r.onend = () => {
-      if (!stopped && Date.now() - lastHeard < SILENCE_MS) { before = inp.value ? inp.value + ' ' : ''; try { start(); return; } catch { /* could not go on */ } }
-      finish();
+      const now = Date.now();
+      const more = !stopped && fails < 6 && (!opened || (spoke ? now - lastSound < SILENCE_MS : now - opened < FIRST_MS));
+      if (!more) { finish(); return; }
+      fails++;
+      before = inp.value ? `${inp.value.replace(/\s+$/, '')} ` : '';
+      const again = () => { if (stopped) { finish(); return; } try { start(); } catch { finish(); } };
+      setTimeout(again, 120); // a short breath: some browsers refuse to open again at once
     };
     rec = r; r.start();
   };
-  btn.classList.add('rec');
-  try { start(); heard(); } catch { finish(); }
+  btn.classList.add('rec'); say(T('Opening the microphone…', 'פותח את המיקרופון…'));
+  try { start(); } catch { finish(); }
 }
 /** The sofer's answer on one place: kept with the check, in the spot memory (with the picture of the place), and as a training letter. */
 async function saveAnswer(is, k, verdict, li, why, fromUndo = false) {
@@ -1304,7 +1495,7 @@ async function saveAnswer(is, k, verdict, li, why, fromUndo = false) {
   // kosher = the letter is a good example of itself: it goes into the letter library (training the letter AI)
   if (verdict === 'kosher' && scan && is.li !== undefined && current.boxes && current.boxes[is.li]) {
     const b = current.boxes[is.li].b;
-    const item = (await db.all('review')).find((r) => r.scanUid === scan.uid && r.box && r.box.join() === b.join());
+    const item = await db.find('review', (r) => r.scanUid === scan.uid && r.box && r.box.join() === b.join());
     if (item && (item.guess || label)) { const smp = await resolveReview(item, item.guess || label); if (smp) { is._lib = { uid: smp.uid, item }; await queueSamples([{ ...smp, scanUid: scan.uid }]); } }
   }
   drawReport(current, k);
@@ -1389,6 +1580,7 @@ function focusIssue(k, scrollPage = true) {
   centerOn(is.x / current.w, is.y / current.h);
   showProblemPos();
   if (scrollPage) $('canvasWrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (is && isRed(is) && !is.aiWhy && !is.aiTried) explainSpots(current); // Qwen explains this place next
 }
 
 // ---------- big zoom of one marked place, from the full-resolution photo ----------
@@ -1526,6 +1718,10 @@ function spotImage(res, is, S = 256) {
     const c = document.createElement('canvas'); c.width = c.height = S;
     const ctx = c.getContext('2d'); ctx.fillStyle = '#ddd'; ctx.fillRect(0, 0, S, S);
     paintAround(ctx, S, res, is.px ?? is.x, is.py ?? is.y, 3.2 * lh);
+    // four small red corners around the exact place (the middle): they show Qwen where to look, without covering the ink
+    { const r = S * 0.17, l = S * 0.06; ctx.strokeStyle = '#e02020'; ctx.lineWidth = Math.max(2, S / 128); ctx.beginPath();
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const x = S / 2 + sx * r, y = S / 2 + sy * r; ctx.moveTo(x - sx * l, y); ctx.lineTo(x, y); ctx.lineTo(x, y - sy * l); }
+      ctx.stroke(); }
     return c.toDataURL('image/jpeg', 0.88).split(',')[1];
   } catch { return null; }
 }
@@ -1643,7 +1839,7 @@ window.addEventListener('resize', () => { if (!$('spotBox').hidden) drawSpot(); 
 function showRetake(res) {
   show('retake', false);
   updatePageBar();
-  stack.length = 0; stack.push('home');
+  stack.length = 0; stack.push('home'); saveNav();
   const w = (res.quality && res.quality.warnings && res.quality.warnings[0]) || {};
   $('retakeMsg').textContent = `📷 ${w.note || T('Please take the photo again.', 'נא לצלם שוב.')}`;
   const cv = $('retakeCanvas'); cv.width = res.w; cv.height = res.h;
@@ -1654,7 +1850,7 @@ $('retakeGo').onclick = () => startCapture(state.mode, true);
 function showLearned(res, learned) {
   show('learned', false);
   updatePageBar();
-  stack.length = 0; stack.push('home');
+  stack.length = 0; stack.push('home'); saveNav();
   const q = (res.quality && res.quality.warnings) || [];
   $('learnSummary').innerHTML = (res.ok
     ? T(`<p><b>${learned.sure}</b> letters were matched to the text with high certainty and added to the library.</p>
@@ -1778,7 +1974,7 @@ function renderZoomList() {
 const zoomPos = (e) => { const r = $('zoomCanvas').getBoundingClientRect(); return { u: (e.clientX - r.left) / r.width, v: (e.clientY - r.top) / r.height }; };
 const clampR = (r) => Math.min(0.25, Math.max(0.04, r));
 $('zoomCanvas').addEventListener('pointerdown', (e) => {
-  e.preventDefault(); $('zoomCanvas').setPointerCapture(e.pointerId);
+  e.preventDefault(); try { $('zoomCanvas').setPointerCapture(e.pointerId); } catch { /* this pointer cannot be held: marking still works */ }
   const p = zoomPos(e); zoomDrag = { u: p.u, v: p.v, r: 0.07, moved: false, kind: zoomKind };
   drawZoom(zoomDrag);
 });
@@ -1964,8 +2160,9 @@ async function openLibrary() {
   const counts = await db.labelCounts();
   $('libCounts').innerHTML = LETTERS.map((L) => `<div class="${(counts[L] || 0) < 20 ? 'low' : ''}"><b>${L}</b>${counts[L] || 0}</div>`).join('');
   // the four ktav styles are kept apart in the library
-  const bySt = {}; let none = 0;
-  for (const x of await db.all('samples')) { if (x.style) bySt[x.style] = (bySt[x.style] || 0) + 1; else none++; }
+  const bySt = {}; let styled = 0;
+  for (const [st, letters] of Object.entries(await styleSums())) { bySt[st] = Object.values(letters).reduce((a, e) => a + e.n, 0); styled += bySt[st]; }
+  const none = Math.max(0, Object.values(counts).reduce((a, n) => a + n, 0) - styled);
   $('libStyles').textContent = `${T('Letters by ktav', 'אותיות לפי כתב')}: ${STYLES.map((x) => `${T(x.en, x.he)} ${bySt[x.id] || 0}`).join(' · ')}${none ? ` · ${T('no style', 'ללא כתב')} ${none}` : ''}`;
   { const nb = await badCutCount(); $('libBad').innerHTML = `${T(`Bad cut / unclear examples: <b>${nb}</b>`, `דוגמאות של חיתוך שגוי / תמונה לא ברורה: <b>${nb}</b>`)} ${nb < 3 ? T('(from 3 examples the app starts catching such pieces by itself)', '(מ־3 דוגמאות האפליקציה מתחילה לזהות חלקים כאלה לבד)') : ''}`; $('clearBad').hidden = !nb; }
   let info = T('No model loaded. The app still works using letter shapes and the known text. Train a model on your PC (or here) to make it better.', 'לא נטען מודל. האפליקציה עובדת בכל זאת לפי צורות האותיות והנוסח הידוע. אמן מודל במחשב (או כאן) כדי לשפר.');
@@ -2142,7 +2339,7 @@ $('refConfirm').onclick = async () => {
   if ((s.letters !== 713 || s.words !== 170) && !confirm(T(`The text has ${s.letters} letters and ${s.words} words (expected 713 and 170). Save anyway?`, `בנוסח יש ${s.letters} אותיות ו־${s.words} מילים (מצופה 713 ו־170). לשמור בכל זאת?`))) return;
   state.refText = $('refText').value; state.refConfirmed = true;
   await db.set('refText', state.refText); await db.set('refConfirmed', true);
-  show('home', false); stack.length = 0;
+  show('home', false);
 };
 
 // ---------- history ----------
@@ -2206,22 +2403,28 @@ function showAiWhy(li, is) {
   el.textContent = is.aiWhy ? `🤖 ${is.aiWhy}${is.aiLevel ? ` · ${[, T('light', 'קל'), T('not clear', 'לא ברור'), T('serious', 'חמור')][is.aiLevel]}` : ''}` : '';
 }
 const isRed = (is) => !is.answer && !is.okLike;
+const EXPLAIN_AUTO = 6; // Qwen explains this many red places by itself after a check; any other one when the sofer opens it
 async function explainSpots(res) {
   const job = ++explainJob;
   if (!res || !res.issues || !(await aiOk())) return;
-  const todo = res.issues.filter((is) => isRed(is) && !is.aiWhy);
+  const waiting = (is) => isRed(is) && !is.aiWhy && !is.aiTried;
+  const todo = res.issues.filter(waiting);
   if (!todo.length) return;
   const rules = await getRules();
   const scan = state.lastScan;
-  let n = 0;
-  for (const is of todo) {
+  const total = Math.min(todo.length, EXPLAIN_AUTO);
+  let n = res.issues.filter((is) => is.aiWhy || is.aiTried).length;
+  for (;;) {
     if (job !== explainJob || current !== res) return; // another check was opened
-    if (!isRed(is) || is.aiWhy) continue;
-    if (current === res) $('aiReportLine').textContent = `🤖 ${T(`Qwen is explaining the red places: ${n + 1} of ${todo.length} (slow – you can keep working)`, `Qwen מסביר את המקומות האדומים: ${n + 1} מתוך ${todo.length} (לאט – אפשר להמשיך לעבוד)`)}`;
+    // the place the sofer is looking at now comes first; then the next ones in order (a few, so the PC is not busy for minutes)
+    const sel = res.issues[selK];
+    const is = sel && waiting(sel) ? sel : n < EXPLAIN_AUTO ? res.issues.find(waiting) : null;
+    if (!is) break;
+    if (current === res) $('aiReportLine').textContent = `🤖 ${T(`Qwen is explaining the red places (${Math.min(n + 1, total)} of ${total}; tap any place and it explains that one next)`, `Qwen מסביר את המקומות האדומים (${Math.min(n + 1, total)} מתוך ${total}; גע במקום כלשהו והוא יסביר אותו מיד אחר כך)`)}`;
     try {
       const r = await explainSpot({ image: spotImage(res, is), letter: is.expect || is.label || '', word: is.word, line: is.line, seen: is.seen, kind: is.kind, note: is.why || is.note, kindHe: kindHe(is.kind), rules: rulesFor(rules, is), base: Math.round(BASE_SEV[is.kind] ?? 2) });
       is.aiWhy = r.why; is.aiLevel = r.level;
-    } catch { if (!(await aiOk())) break; }
+    } catch { is.aiTried = true; if (!(await aiOk())) break; }
     n++;
     for (const li of $('issueList').children) if (li._is === is) showAiWhy(li, is);
     if (!$('spotBox').hidden && current.issues[spot.k] === is) drawSpot();
@@ -2267,6 +2470,7 @@ $('sumGo').onclick = async () => {
     const text = await customerSummary({
       customer: scan.customerName || '', item: scan.itemName || '', date: dateStr(scan.date), verdict: v ? v.he : '', notes: d.notes,
       answers, business: [d.business.sofer, d.business.name].filter(Boolean).join(' – '), nextDate: d.nextDate ? dateStr(d.nextDate) : '',
+      onText: (t) => { $('sumText').value = t; $('sumBox').hidden = false; },
     });
     $('sumText').value = text; $('sumBox').hidden = false; $('sumMsg').textContent = T('You can change the text before sending.', 'אפשר לשנות את הטקסט לפני השליחה.');
     scan.aiSummary = text; await db.put('scans', scan);
@@ -2478,7 +2682,7 @@ $('helpBtn').onclick = () => openAsk({
   run: async (question, out, st) => {
     if (!(await aiOk())) { st.textContent = T('Qwen is not connected, so it cannot answer. Library & AI → "Install the AI".', 'Qwen לא מחובר ולכן לא יכול לענות. ספרייה ובינה ← "התקן בינה מלאכותית".'); return; }
     st.textContent = thinking();
-    try { const a = await helpAnswer(question); out.hidden = false; out.textContent = a; st.textContent = ''; }
+    try { const a = await helpAnswer(question, (t) => { out.hidden = false; out.textContent = t; }); out.hidden = false; out.textContent = a; st.textContent = ''; }
     catch (e) { st.textContent = qwenErr(e); }
   },
 });
@@ -2596,10 +2800,10 @@ function pairsImage(pairs, S = 150) {
 
 // ---------- 1 + 2: the photo with the green frame, before the check ----------
 let partsJob = 0;
-function chooseFrame(img, data, w, h, opt = {}) {
+function chooseFrame(img, w, h, opt = {}) {
   return new Promise((resolve) => {
     show('frame', false);
-    const found = guessQuad(data, w, h);
+    const found = opt.found || null; // where the klaf was found (null = the whole photo)
     const whole = [[0, 0], [w, 0], [w, h], [0, h]];
     let quad = (found || whole).map((p) => [...p]);
     const cv = $('frameCanvas'), sc = Math.min(1, 1400 / Math.max(w, h));
@@ -2633,7 +2837,8 @@ function chooseFrame(img, data, w, h, opt = {}) {
     cv.onpointerup = cv.onpointercancel = () => { if (drag >= 0) { drag = -1; runParts(); } };
     window.addEventListener('resize', fit);
     const isWhole = () => quad.every((p, i) => Math.hypot(p[0] - whole[i][0], p[1] - whole[i][1]) < 2);
-    const done = (v) => { partsJob++; window.removeEventListener('resize', fit); cv.onpointerdown = cv.onpointermove = cv.onpointerup = null; resolve(v); };
+    const done = (v) => { frameLeave = null; partsJob++; window.removeEventListener('resize', fit); cv.onpointerdown = cv.onpointermove = cv.onpointerup = null; resolve(v); };
+    frameLeave = () => done('back'); // the sofer pressed "back" on the frame page: nothing is checked
     $('frameGo').onclick = () => done(isWhole() ? { whole: true } : quad.map((p) => [...p]));
     $('frameRetake').onclick = () => done(null);
     $('frameReset').onclick = () => { quad = (found || whole).map((p) => [...p]); draw(); runParts(); };
@@ -2642,11 +2847,11 @@ function chooseFrame(img, data, w, h, opt = {}) {
     const box = $('frameParts'); box.hidden = true;
     // 2: which lines look blurry or dark (measured here; Qwen looks at that part and says it in words)
     const runParts = async () => {
-      if (!setts.parts || opt.parts === false) return;
+      if (!setts.parts || opt.parts === false || !opt.lines) return;
       const my = ++partsJob;
       box.hidden = false; box.className = 'note'; box.textContent = T('Looking at every part of the photo…', 'בודק כל חלק בתמונה…');
       await tick();
-      let info; try { info = lineQuality(data, w, h, isWhole() ? null : quad); } catch { box.hidden = true; return; }
+      let info; try { info = await opt.lines(isWhole() ? null : quad.map((p) => [...p])); } catch { box.hidden = true; return; }
       if (my !== partsJob) return;
       if (!info.weak.length) { box.textContent = `✓ ${T('Every part of the photo looks sharp and bright enough.', 'כל חלקי התמונה נראים חדים ומוארים מספיק.')}`; return; }
       const say = (x) => (x.from === x.to ? T(`line ${x.from} looks ${x.why === 'dark' ? 'dark' : 'blurry'}`, `שורה ${x.from} ${x.why === 'dark' ? 'חשוכה' : 'מטושטשת'}`) : T(`lines ${x.from}–${x.to} look ${x.why === 'dark' ? 'dark' : 'blurry'}`, `שורות ${x.from}–${x.to} ${x.why === 'dark' ? 'חשוכות' : 'מטושטשות'}`));
@@ -2932,7 +3137,7 @@ async function restoreAnswer(is, ans, key) {
   if (ans && li) { li.querySelector('.answer input').value = ans.why || ''; await saveAnswer(is, k, ans.verdict, li, ans.why, true); return; }
   delete is.answer;
   // a "kosher" answer had put the letter into the library: take it out again
-  if (is._lib) { const s = (await db.all('samples')).find((x) => x.uid === is._lib.uid); if (s) await db.del('samples', s.id); if (is._lib.item) await db.put('review', is._lib.item); is._lib = null; }
+  if (is._lib) { const s = await db.find('samples', (x) => x.uid === is._lib.uid); if (s) await db.del('samples', s.id); if (is._lib.item) await db.put('review', is._lib.item); is._lib = null; }
   const sv = state.spotViews && is.sv !== undefined ? state.spotViews[is.sv] : null;
   if (sv && scan) { const rec = { uid: `${scan.uid}-${is.sv}`, label: is.label || sv.label, zoom: null, marks: [] }; await saveSpot(rec); await queueMarks(rec); spotsChanged(); }
   await forgetKey(key);
@@ -2943,7 +3148,7 @@ async function restoreAnswer(is, ans, key) {
 /** Undo of "this is the letter X" in the review list: the letter goes back to the list. */
 async function unResolve(it, sample) {
   if (sample) {
-    const s = (await db.all('samples')).find((x) => x.uid === sample.uid); if (s) await db.del('samples', s.id);
+    const s = await db.find('samples', (x) => x.uid === sample.uid); if (s) await db.del('samples', s.id);
     if (sample.spot) { const empty = { uid: sample.uid, label: sample.label, zoom: null, marks: [] }; await saveSpot(empty); await queueMarks(empty); spotsChanged(); }
   }
   await db.put('review', it);
@@ -3318,7 +3523,8 @@ async function lightProcess(f) {
   const c = $('work'); c.width = w; c.height = h;
   const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0, w, h);
   const data = await readPixels(ctx, 0, 0, w, h);
-  const quad = await chooseFrame(img, data, w, h, { parts: false });
+  const quad = await chooseFrame(img, w, h, { found: guessQuad(data, w, h), parts: false });
+  if (quad === 'back') return;
   if (!quad) { show('light', false); return; }
   show('busy', false); $('busyMsg').textContent = T('Looking for light coming through…', 'מחפש אור שעובר דרך הקלף…');
   await tick();
@@ -3473,7 +3679,7 @@ $('stExplain').onclick = async () => {
   try {
     const cv = document.createElement('canvas'); cv.width = cv.height = 256; stPaint(cv, qq);
     const rules = (await getRules()).filter((r) => r.verdict !== 'style' && (!r.letters.length || (qq.label && r.letters.includes(qq.label))));
-    const a = await teachStudent({ image: jpeg64(cv), letter: qq.label || '', answer: qq.answer ? VERDICT_HE[qq.answer] : '', note: qq.note, rules });
+    const a = await teachStudent({ image: jpeg64(cv), letter: qq.label || '', answer: qq.answer ? VERDICT_HE[qq.answer] : '', note: qq.note, rules, onText: (t) => { out.textContent = `🤖 ${t}`; } });
     out.textContent = `🤖 ${a}`;
     cache[qq.key] = a; await db.set('studentAi', cache);
   } catch (e) { out.textContent = qwenErr(e); }

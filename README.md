@@ -224,6 +224,32 @@ app/js/spots.js       marked places        app/js/i18n.js      Hebrew / English
 - On a phone, Qwen is reached through the PC program (`/api/ai/...`, owner only). Not connected → everything works as before, and the explanations wait until Qwen is connected.
 - The site `https://moamar2458.github.io` must be allowed in Ollama (`OLLAMA_ORIGINS`). The installers do it: `app/install/install-ai-ubuntu.sh` and `app/install/install-ai-windows.bat` (button "התקן בינה מלאכותית").
 
+## Speed, memory and accuracy (version 1.0.13)
+- **One clean cut-out.** The check takes the photo as it is and cuts the klaf out straight and level in one step (`klaf.js` `warpQuad`),
+  after a quick look at a small copy (`segment.js` `quickLook`). A picture much bigger than the working size (a 1200 dpi scan) is
+  averaged down 2×2 instead of skipping pixels. The same pixels in every browser.
+- **The check starts while the frame page is shown** (`app.js` `process`, `worker.js`): the photo is kept in the background worker,
+  the klaf is found there, and the result is usually ready when "Continue" is pressed. Moving the frame runs it again.
+- **Breaks are judged by the gap itself** (`problems.js` `gapBrightness`, `gapKind`): two pieces are a break only where the klaf shows
+  between them; thin pale ink that the black/white cut split is not marked (very pale: a light "thin ink" mark). A crack through a
+  thick stroke is marked at a paler level. The crack sensitivity in Settings moves these limits.
+- **Word spacing** is split with the help of the text (about 1 gap in 5 is between words), and dozens of spacing marks are
+  replaced by one note. **Ktav shape:** stretched letters are compared after being fitted to a square, and a letter is marked only
+  when it also differs from the other copies of that letter in the same mezuzah (`styles.js`).
+- **Scan PDFs:** the JPEG inside the file is read directly (`fileread.js`), at its full size. Font letter shapes are fixed numbers
+  (`fontshapes.js`). Chrome and Firefox give the same result for the same file.
+- **Scanner in two steps:** a quick 75 dpi look finds the klaf, then only that area is scanned at full quality
+  (`pc/escl.js`, `pc/server.js`, `install/scan-helper.py` 1.3). Falls back to the whole glass if anything fails.
+- **Letter AI:** the network loops were rewritten (`nn.js`): same numbers, about 2.5× faster to train and to read letters.
+  Training stops by itself when more rounds no longer help (`train-core.js`).
+- **Memory:** a check no longer loads the whole letter library (`db.js` `each` / `find`, saved sums of the letter shapes per ktav).
+- **Sync:** big messages are packed (gzip), the PC is asked only for what changed, waiting items are sent one at a time.
+- **Opening:** the app opens from its saved copy at once (`sw.js`); a new version is fetched in the background and loaded by itself.
+- **Back** always goes exactly one page back, also with the browser's / phone's back button (`app.js` navigation).
+- **Microphone:** listens until 4 seconds of silence; the clock starts when the microphone is really open (`app.js` `listen`).
+- **Qwen:** shorter question without example sentences, every question with a picture (also the ktav explanation), answers shown while
+  they are written, Qwen is loaded when a check starts, the place the sofer looks at is explained first (6 by itself, the rest on tap).
+
 ## Wi-Fi scanner (eSCL)
 The PC program talks to Wi-Fi scanners itself (eSCL / AirScan, e.g. HP DeskJet/OfficeJet 5200), found automatically on the network or by typing the scanner's address. No SANE needed; works from any browser.
 

@@ -24,126 +24,159 @@ export function createModel() {
   return { layers, meta: { created: new Date().toISOString() } };
 }
 
-function convFwd(L, x, S) {
-  const { in: C, out: O, W, b } = L;
-  const y = new Float32Array(O * S * S);
+// ---- the heavy loops ----
+// Every picture inside the network is kept with a border of one empty pixel around it ("padded"), so the 3×3 window
+// never has to test for the edge, and the nine multiplications of a window are written out in one line.
+// The work buffers are made once and used again for every letter (no new memory per letter).
+
+/** 3×3 convolution + ReLU. xp: padded input, C × (S+2) × (S+2). y: output, O × S × S. */
+function convFwd(L, xp, S, y) {
+  const { in: C, out: O, W, b } = L, P = S + 2, SS = S * S, PP = P * P;
   for (let o = 0; o < O; o++) {
-    const yo = o * S * S;
-    for (let i = 0; i < S * S; i++) y[yo + i] = b[o];
+    const yo = o * SS, bo = b[o];
+    for (let i = 0; i < SS; i++) y[yo + i] = bo;
     for (let c = 0; c < C; c++) {
-      const xc = c * S * S, wb = (o * C + c) * 9;
-      for (let ky = 0; ky < 3; ky++) for (let kx = 0; kx < 3; kx++) {
-        const wv = W[wb + ky * 3 + kx]; if (!wv) continue;
-        const dy = ky - 1, dx = kx - 1;
-        const ys = Math.max(0, -dy), ye = Math.min(S, S - dy), xs = Math.max(0, -dx), xe = Math.min(S, S - dx);
-        for (let yy = ys; yy < ye; yy++) {
-          const yr = yo + yy * S, xr = xc + (yy + dy) * S + dx;
-          for (let xx = xs; xx < xe; xx++) y[yr + xx] += wv * x[xr + xx];
+      const wb = (o * C + c) * 9, base = c * PP;
+      const w0 = W[wb], w1 = W[wb + 1], w2 = W[wb + 2], w3 = W[wb + 3], w4 = W[wb + 4], w5 = W[wb + 5], w6 = W[wb + 6], w7 = W[wb + 7], w8 = W[wb + 8];
+      for (let yy = 0; yy < S; yy++) {
+        const r0 = base + yy * P, r1 = r0 + P, r2 = r1 + P, yr = yo + yy * S;
+        for (let xx = 0; xx < S; xx++) {
+          y[yr + xx] += w0 * xp[r0 + xx] + w1 * xp[r0 + xx + 1] + w2 * xp[r0 + xx + 2]
+            + w3 * xp[r1 + xx] + w4 * xp[r1 + xx + 1] + w5 * xp[r1 + xx + 2]
+            + w6 * xp[r2 + xx] + w7 * xp[r2 + xx + 1] + w8 * xp[r2 + xx + 2];
         }
       }
     }
   }
-  for (let i = 0; i < y.length; i++) if (y[i] < 0) y[i] = 0;
-  return y;
+  const n = O * SS;
+  for (let i = 0; i < n; i++) if (y[i] < 0) y[i] = 0;
 }
 
-function convBwd(L, x, y, dy, S, g, needDx) {
-  // dy is gradient wrt relu output; mask by relu
-  const { in: C, out: O, W } = L;
-  const dx = needDx ? new Float32Array(C * S * S) : null;
-  for (let i = 0; i < dy.length; i++) if (y[i] <= 0) dy[i] = 0;
+/**
+ * Backward step of convFwd. dy: gradient at the output (O × S × S); it is first set to 0 where the output was 0 (ReLU).
+ * Adds the weight gradients to g; dxp (padded, C × (S+2) × (S+2), or null) gets the gradient at the input.
+ */
+function convBwd(L, xp, y, dy, S, g, dxp) {
+  const { in: C, out: O, W } = L, P = S + 2, SS = S * S, PP = P * P;
+  const n = O * SS;
+  for (let i = 0; i < n; i++) if (y[i] <= 0) dy[i] = 0;
+  if (dxp) dxp.fill(0);
+  const gW = g.W, gb = g.b;
   for (let o = 0; o < O; o++) {
-    const yo = o * S * S;
-    let sb = 0; for (let i = 0; i < S * S; i++) sb += dy[yo + i];
-    g.b[o] += sb;
+    const yo = o * SS;
+    let sb = 0; for (let i = 0; i < SS; i++) sb += dy[yo + i];
+    gb[o] += sb;
+    if (sb === 0) { let any = false; for (let i = 0; i < SS; i++) if (dy[yo + i] !== 0) { any = true; break; } if (!any) continue; }
     for (let c = 0; c < C; c++) {
-      const xc = c * S * S, wb = (o * C + c) * 9;
-      for (let ky = 0; ky < 3; ky++) for (let kx = 0; kx < 3; kx++) {
-        const dy_ = ky - 1, dx_ = kx - 1, wi = wb + ky * 3 + kx, wv = W[wi];
-        const ys = Math.max(0, -dy_), ye = Math.min(S, S - dy_), xs = Math.max(0, -dx_), xe = Math.min(S, S - dx_);
-        let sw = 0;
-        for (let yy = ys; yy < ye; yy++) {
-          const yr = yo + yy * S, xr = xc + (yy + dy_) * S + dx_;
-          for (let xx = xs; xx < xe; xx++) {
-            const d = dy[yr + xx];
-            sw += d * x[xr + xx];
-            if (dx) dx[xr + xx] += d * wv;
+      const wb = (o * C + c) * 9, base = c * PP;
+      const w0 = W[wb], w1 = W[wb + 1], w2 = W[wb + 2], w3 = W[wb + 3], w4 = W[wb + 4], w5 = W[wb + 5], w6 = W[wb + 6], w7 = W[wb + 7], w8 = W[wb + 8];
+      let s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0, s8 = 0;
+      for (let yy = 0; yy < S; yy++) {
+        const r0 = base + yy * P, r1 = r0 + P, r2 = r1 + P, yr = yo + yy * S;
+        for (let xx = 0; xx < S; xx++) {
+          const d = dy[yr + xx];
+          if (d === 0) continue; // (about half of the outputs are 0 after the ReLU)
+          const a = r0 + xx, m = r1 + xx, z = r2 + xx;
+          s0 += d * xp[a]; s1 += d * xp[a + 1]; s2 += d * xp[a + 2];
+          s3 += d * xp[m]; s4 += d * xp[m + 1]; s5 += d * xp[m + 2];
+          s6 += d * xp[z]; s7 += d * xp[z + 1]; s8 += d * xp[z + 2];
+          if (dxp) {
+            dxp[a] += d * w0; dxp[a + 1] += d * w1; dxp[a + 2] += d * w2;
+            dxp[m] += d * w3; dxp[m + 1] += d * w4; dxp[m + 2] += d * w5;
+            dxp[z] += d * w6; dxp[z + 1] += d * w7; dxp[z + 2] += d * w8;
           }
         }
-        g.W[wi] += sw;
       }
+      gW[wb] += s0; gW[wb + 1] += s1; gW[wb + 2] += s2; gW[wb + 3] += s3; gW[wb + 4] += s4; gW[wb + 5] += s5; gW[wb + 6] += s6; gW[wb + 7] += s7; gW[wb + 8] += s8;
     }
   }
-  return dx;
 }
 
-function poolFwd(x, C, S) {
-  const H = S >> 1, y = new Float32Array(C * H * H), arg = new Int32Array(C * H * H);
-  for (let c = 0; c < C; c++) for (let yy = 0; yy < H; yy++) for (let xx = 0; xx < H; xx++) {
-    const o = c * H * H + yy * H + xx;
-    let best = -Infinity, bi = 0;
-    for (let k = 0; k < 4; k++) {
-      const i = c * S * S + (2 * yy + (k >> 1)) * S + 2 * xx + (k & 1);
-      if (x[i] > best) { best = x[i]; bi = i; }
+/** 2×2 max pooling of x (C × S × S) into out; pad = 1 writes out with the empty border. arg: where each maximum was. */
+function poolFwd(x, C, S, out, arg, pad) {
+  const H = S >> 1, P = H + 2 * pad, SS = S * S;
+  for (let c = 0; c < C; c++) for (let yy = 0; yy < H; yy++) {
+    const r = c * SS + 2 * yy * S, ro = c * P * P + (yy + pad) * P + pad, ra = c * H * H + yy * H;
+    for (let xx = 0; xx < H; xx++) {
+      const i = r + 2 * xx;
+      let best = x[i], bi = i;
+      if (x[i + 1] > best) { best = x[i + 1]; bi = i + 1; }
+      if (x[i + S] > best) { best = x[i + S]; bi = i + S; }
+      if (x[i + S + 1] > best) { best = x[i + S + 1]; bi = i + S + 1; }
+      out[ro + xx] = best; arg[ra + xx] = bi;
     }
-    y[o] = best; arg[o] = bi;
   }
-  return { y, arg };
+}
+/** Backward of poolFwd: the gradient of each pooled value goes to the place its maximum came from. */
+function poolBwd(dout, arg, C, H, pad, dx) {
+  dx.fill(0);
+  const P = H + 2 * pad;
+  for (let c = 0; c < C; c++) for (let yy = 0; yy < H; yy++) {
+    const ro = c * P * P + (yy + pad) * P + pad, ra = c * H * H + yy * H;
+    for (let xx = 0; xx < H; xx++) dx[arg[ra + xx]] += dout[ro + xx];
+  }
 }
 
-function denseFwd(L, x) {
-  const { in: I, out: O, W, b } = L;
-  const y = new Float32Array(O);
-  for (let o = 0; o < O; o++) { let s = b[o]; const r = o * I; for (let i = 0; i < I; i++) s += W[r + i] * x[i]; y[o] = L.relu && s < 0 ? 0 : s; }
-  return y;
-}
+const bufs = () => ({
+  x0: new Float32Array(34 * 34),
+  a1: new Float32Array(8 * 1024), p1: new Float32Array(8 * 18 * 18), g1: new Int32Array(8 * 256),
+  a2: new Float32Array(16 * 256), p2: new Float32Array(16 * 10 * 10), g2: new Int32Array(16 * 64),
+  a3: new Float32Array(32 * 64), p3: new Float32Array(512), g3: new Int32Array(512),
+  h: new Float32Array(64), p: new Float32Array(27),
+  da1: new Float32Array(8 * 1024), dp1: new Float32Array(8 * 18 * 18), da2: new Float32Array(16 * 256), dp2: new Float32Array(16 * 10 * 10),
+  da3: new Float32Array(32 * 64), dp3: new Float32Array(512), dh: new Float32Array(64), dz: new Float32Array(27),
+});
+let B = null;
 
-function softmax(z) {
-  let m = -Infinity; for (const v of z) if (v > m) m = v;
-  const e = z.map((v) => Math.exp(v - m)); let s = 0; for (const v of e) s += v;
-  return e.map((v) => v / s);
-}
-
-function forward(model, x, keep) {
+/** Run the network on one letter (Float32Array 1024, 1 = ink). The result stays in the work buffers B. */
+function forward(model, x) {
+  if (!B) B = bufs();
   const [c1, c2, c3, d1, d2] = model.layers;
-  const a1 = convFwd(c1, x, 32), p1 = poolFwd(a1, 8, 32);
-  const a2 = convFwd(c2, p1.y, 16), p2 = poolFwd(a2, 16, 16);
-  const a3 = convFwd(c3, p2.y, 8), p3 = poolFwd(a3, 32, 8);
-  const h = denseFwd(d1, p3.y), z = denseFwd(d2, h);
-  const p = softmax(z);
-  return keep ? { x, a1, p1, a2, p2, a3, p3, h, p } : p;
+  const { x0, a1, p1, g1, a2, p2, g2, a3, p3, g3, h, p } = B;
+  for (let y = 0; y < 32; y++) { const o = (y + 1) * 34 + 1, r = y * 32; for (let xx = 0; xx < 32; xx++) x0[o + xx] = x[r + xx]; }
+  convFwd(c1, x0, 32, a1); poolFwd(a1, 8, 32, p1, g1, 1);
+  convFwd(c2, p1, 16, a2); poolFwd(a2, 16, 16, p2, g2, 1);
+  convFwd(c3, p2, 8, a3); poolFwd(a3, 32, 8, p3, g3, 0);
+  { const W = d1.W, b = d1.b; for (let o = 0; o < 64; o++) { let s = b[o]; const r = o * 512; for (let i = 0; i < 512; i++) s += W[r + i] * p3[i]; h[o] = s < 0 ? 0 : s; } }
+  let m = -Infinity;
+  { const W = d2.W, b = d2.b; for (let o = 0; o < 27; o++) { let s = b[o]; const r = o * 64; for (let i = 0; i < 64; i++) s += W[r + i] * h[i]; p[o] = s; if (s > m) m = s; } }
+  let sum = 0; for (let o = 0; o < 27; o++) { p[o] = Math.exp(p[o] - m); sum += p[o]; }
+  for (let o = 0; o < 27; o++) p[o] /= sum;
+  return p;
 }
 
 /** Probabilities for one 32x32 letter (Float32Array 1024, 1 = ink). */
-export const predict = (model, x) => forward(model, x, false);
+export const predict = (model, x) => Float32Array.from(forward(model, x));
 
 function zeroGrads(model) { return model.layers.map((L) => ({ W: new Float32Array(L.W.length), b: new Float32Array(L.b.length) })); }
 
-function backward(model, f, label, grads) {
+/** Backward pass for the letter that was just run forward: adds its gradients to grads. */
+function backward(model, label, grads) {
   const [c1, c2, c3, d1, d2] = model.layers;
-  const dz = Float32Array.from(f.p); dz[label] -= 1;
+  const { x0, a1, p1, g1, a2, p2, g2, a3, p3, g3, h, p, da1, dp1, da2, dp2, da3, dp3, dh, dz } = B;
+  dz.set(p); dz[label] -= 1;
   // dense 2
-  const dh = new Float32Array(64);
-  for (let o = 0; o < 27; o++) { grads[4].b[o] += dz[o]; for (let i = 0; i < 64; i++) { grads[4].W[o * 64 + i] += dz[o] * f.h[i]; dh[i] += dz[o] * d2.W[o * 64 + i]; } }
-  for (let i = 0; i < 64; i++) if (f.h[i] <= 0) dh[i] = 0;
+  dh.fill(0);
+  { const gW = grads[4].W, gb = grads[4].b, W = d2.W; for (let o = 0; o < 27; o++) { const d = dz[o]; gb[o] += d; const r = o * 64; for (let i = 0; i < 64; i++) { gW[r + i] += d * h[i]; dh[i] += d * W[r + i]; } } }
+  for (let i = 0; i < 64; i++) if (h[i] <= 0) dh[i] = 0;
   // dense 1
-  const dp3 = new Float32Array(512);
-  for (let o = 0; o < 64; o++) { const d = dh[o]; if (!d) continue; grads[3].b[o] += d; const r = o * 512; for (let i = 0; i < 512; i++) { grads[3].W[r + i] += d * f.p3.y[i]; dp3[i] += d * d1.W[r + i]; } }
-  const unpool = (dp, arg, n) => { const d = new Float32Array(n); for (let i = 0; i < dp.length; i++) d[arg[i]] += dp[i]; return d; };
-  const da3 = unpool(dp3, f.p3.arg, f.a3.length);
-  const dp2 = convBwd(c3, f.p2.y, f.a3, da3, 8, grads[2], true);
-  const da2 = unpool(dp2, f.p2.arg, f.a2.length);
-  const dp1 = convBwd(c2, f.p1.y, f.a2, da2, 16, grads[1], true);
-  const da1 = unpool(dp1, f.p1.arg, f.a1.length);
-  convBwd(c1, f.x, f.a1, da1, 32, grads[0], false);
+  dp3.fill(0);
+  { const gW = grads[3].W, gb = grads[3].b, W = d1.W; for (let o = 0; o < 64; o++) { const d = dh[o]; if (!d) continue; gb[o] += d; const r = o * 512; for (let i = 0; i < 512; i++) { gW[r + i] += d * p3[i]; dp3[i] += d * W[r + i]; } } }
+  poolBwd(dp3, g3, 32, 4, 0, da3);
+  convBwd(c3, p2, a3, da3, 8, grads[2], dp2);
+  poolBwd(dp2, g2, 16, 8, 1, da2);
+  convBwd(c2, p1, a2, da2, 16, grads[1], dp1);
+  poolBwd(dp1, g1, 8, 16, 1, da1);
+  convBwd(c1, x0, a1, da1, 32, grads[0], null);
 }
 
 /** For testing: loss and gradients for one letter. */
 export function gradients(model, x, label) {
   const g = zeroGrads(model);
-  const f = forward(model, x, true);
-  backward(model, f, label, g);
-  return { loss: -Math.log(f.p[label] + 1e-9), grads: g };
+  const p = forward(model, x);
+  const loss = -Math.log(p[label] + 1e-9);
+  backward(model, label, g);
+  return { loss, grads: g };
 }
 
 /** Adam optimizer state. */
@@ -154,12 +187,14 @@ export function createTrainer(model, lr = 0.002) {
 
 /** One minibatch step. xs: array of Float32Array(1024), ys: array of class indices. Returns mean loss. */
 export function trainBatch(tr, xs, ys) {
-  const grads = zeroGrads(tr.model);
+  if (!tr.g) tr.g = zeroGrads(tr.model);
+  const grads = tr.g;
+  for (const g of grads) { g.W.fill(0); g.b.fill(0); }
   let loss = 0;
   for (let k = 0; k < xs.length; k++) {
-    const f = forward(tr.model, xs[k], true);
-    loss -= Math.log(f.p[ys[k]] + 1e-9);
-    backward(tr.model, f, ys[k], grads);
+    const p = forward(tr.model, xs[k]);
+    loss -= Math.log(p[ys[k]] + 1e-9);
+    backward(tr.model, ys[k], grads);
   }
   tr.t++;
   const b1 = 0.9, b2 = 0.999, eps = 1e-8, n = xs.length;
@@ -167,8 +202,9 @@ export function trainBatch(tr, xs, ys) {
   tr.model.layers.forEach((L, li) => {
     for (const key of ['W', 'b']) {
       const P = L[key], G = grads[li][key], M = tr.m[li][key], V = tr.v[li][key];
+      const decay = key === 'W' ? 1e-4 : 0;
       for (let i = 0; i < P.length; i++) {
-        const gr = G[i] / n + (key === 'W' ? 1e-4 * P[i] : 0);
+        const gr = G[i] / n + decay * P[i];
         M[i] = b1 * M[i] + (1 - b1) * gr;
         V[i] = b2 * V[i] + (1 - b2) * gr * gr;
         P[i] -= (tr.lr * (M[i] / c1)) / (Math.sqrt(V[i] / c2) + eps);

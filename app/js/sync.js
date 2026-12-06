@@ -91,11 +91,20 @@ export function syncNow() {
   return running;
 }
 
+/** Pack a big message (gzip) so it travels faster – a check with its photo and letters shrinks to about half. */
+async function packed(text) {
+  if (typeof CompressionStream === 'undefined' || text.length < 20000) return null;
+  try { return await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob(); } catch { return null; }
+}
+let canPack = false; // the PC program says (in its ping) whether it can open packed messages
 async function call(base, s, path, opts = {}) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), opts.timeout || 20000);
   try {
-    const res = await fetch(base + path, { ...opts, signal: ctrl.signal, headers: { 'x-pair-code': s.code, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+    const headers = { 'x-pair-code': s.code, 'Content-Type': 'application/json', ...(opts.headers || {}) };
+    let body = opts.body;
+    if (canPack && typeof body === 'string') { const z = await packed(body); if (z) { body = z; headers['Content-Encoding'] = 'gzip'; } }
+    const res = await fetch(base + path, { ...opts, body, signal: ctrl.signal, headers });
     if (res.status === 401) throw Object.assign(new Error(T('The pairing code is wrong', 'קוד הצימוד שגוי')), { auth: true });
     if (!res.ok) throw new Error(T(`PC answered ${res.status}`, `המחשב ענה ${res.status}`));
     return res;
@@ -107,12 +116,13 @@ async function doSync() {
   const waiting = await db.count('outbox');
   if (!s.code) return { state: 'off', waiting };
   const base = (s.url || location.origin).replace(/\/+$/, '');
-  let role = 'owner', spotsVer = null;
+  let role = 'owner', spotsVer = null, pcModel, pcRecords = null;
   try {
     const ping = await (await call(base, s, '/api/ping', { timeout: 6000 })).json();
     role = ping.role || 'owner'; spotsVer = ping.spots ?? null;
+    canPack = !!ping.gzip; pcModel = ping.model; pcRecords = ping.records ?? null;
     if (role !== s.role) await saveSettings({ role, userName: ping.name || '' });
-    if (!!ping.scan !== !!s.scan || !!ping.pdf !== !!s.pdf) await saveSettings({ scan: !!ping.scan, pdf: !!ping.pdf });
+    if (!!ping.scan !== !!s.scan || !!ping.pdf !== !!s.pdf || !!ping.scanRegion !== !!s.scanRegion) await saveSettings({ scan: !!ping.scan, pdf: !!ping.pdf, scanRegion: !!ping.scanRegion });
   } catch (e) {
     const r = { state: e.auth ? 'error' : 'offline', waiting, message: e.auth ? e.message : T('PC not reachable', 'המחשב לא זמין') };
     await db.set('syncStatus', { ...r, at: Date.now() });
@@ -120,7 +130,11 @@ async function doSync() {
   }
   try {
     // 1. send everything that is waiting, oldest first
-    for (const item of await db.all('outbox')) {
+    const sent = { records: false };
+    for (const id of await db.keys('outbox')) { // one at a time: a check with its photo is big
+      const item = await db.getOne('outbox', id);
+      if (!item) continue;
+      if (item.kind === 'records') sent.records = true;
       if (role === 'helper') {
         // a helper shares only letter images with the shared library – never photos, customers or results
         if (item.kind === 'scan' || item.kind === 'samples') {
@@ -136,24 +150,34 @@ async function doSync() {
       await call(base, s, path, { method: 'POST', body: JSON.stringify({ ...item.body, device: s.device }), timeout: 120000 });
       await db.del('outbox', item.id);
     }
+    // 2–4 at the same time, and each only when the PC says (in its ping) that something changed:
+    const sentRecords = sent.records;
     // 2. customers and items from the PC (other phones, or a new phone getting everything back)
-    const changed = role === 'helper' ? 0 : await mergeRecords(await (await call(base, s, '/api/records')).json());
+    const getRecords = async () => {
+      if (role === 'helper') return 0;
+      if (pcRecords !== null && !sentRecords && pcRecords === (await db.get('pcRecordsRev'))) return 0;
+      const n = await mergeRecords(await (await call(base, s, '/api/records')).json());
+      if (pcRecords !== null) await db.set('pcRecordsRev', sentRecords ? null : pcRecords); // (after sending our own changes the PC's number moved: ask once more next time)
+      return n;
+    };
     // 3. places marked on letters (by you on other phones, or by helpers): the shared spot memory
-    let spotsChanged = false;
-    if (spotsVer !== null && spotsVer !== (await db.get('pcSpotsVer'))) {
+    const getSpots = async () => {
+      if (spotsVer === null || spotsVer === (await db.get('pcSpotsVer'))) return false;
       const list = await (await call(base, s, '/api/spots', { timeout: 60000 })).json();
       await db.set('pcSpots', Object.fromEntries(list.map((r) => [r.uid, r])));
       await db.set('pcSpotsVer', spotsVer);
-      spotsChanged = true;
-    }
+      return true;
+    };
     // 4. is there a newer AI on the PC?
-    let newModel = null;
-    const meta = await (await call(base, s, '/api/model/meta')).json();
-    if (meta.version && meta.version !== (await db.get('modelVersion'))) {
+    const getModel = async () => {
+      let version = pcModel;
+      if (version === undefined) version = (await (await call(base, s, '/api/model/meta')).json()).version; // an older PC program
+      if (!version || version === (await db.get('modelVersion'))) return null;
       const text = await (await call(base, s, '/api/model', { timeout: 60000 })).text();
-      await db.set('model', text); await db.set('modelVersion', meta.version);
-      newModel = text;
-    }
+      await db.set('model', text); await db.set('modelVersion', version);
+      return text;
+    };
+    const [changed, spotsChanged, newModel] = await Promise.all([getRecords(), getSpots(), getModel()]);
     const r = { state: 'ok', waiting: await db.count('outbox'), newModel: !!newModel, recordsChanged: changed, spotsChanged };
     await db.set('syncStatus', { ...r, at: Date.now() });
     await db.set('lastSync', Date.now());
