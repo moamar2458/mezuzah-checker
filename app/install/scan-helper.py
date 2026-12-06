@@ -3,16 +3,18 @@
 # A web page cannot talk to a scanner, so this small program does it for the app, the same way the app talks to
 # Ollama: it runs on this computer only (127.0.0.1), and only the checker site may use it.
 # It uses SANE (the "scanimage" program), which knows Wi-Fi scanners (sane-airscan / HP) and USB scanners.
+# A scanner that is connected both by a USB cable and by Wi-Fi is shown once and scanned through the cable; when the
+# cable does not answer (pulled out, or the scan fails), the same scan is done over Wi-Fi.
 #   GET  /status            -> {"ok": true, "sane": true, ...}
-#   GET  /scanners[?fresh=1] -> {"ok": true, "list": [{"id", "name"}]}
+#   GET  /scanners[?fresh=1] -> {"ok": true, "list": [{"id", "name", "via": "usb" | "wifi"}]}
 #   POST /scan {"device", "dpi"} -> the page as a PNG picture (grey)
 #   POST /speak {"text", "rate"}  -> Hebrew speech as a WAV sound (Piper, the "noa" voice – offline, free, CC BY 4.0)
 # Started with the computer by the installer (a systemd user service). Nothing goes to the internet.
-import json, os, re, shutil, subprocess, sys, threading, time
+import glob, json, os, re, shutil, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSION = '1.3'
+VERSION = '1.4'
 PORT = int(os.environ.get('MEZUZAH_SCAN_PORT', '17345'))
 ALLOWED = {'https://moamar2458.github.io'}
 LOCAL = re.compile(r'^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$')
@@ -208,49 +210,146 @@ def speak(text, rate=1.0):
     return buf.getvalue()
 
 
-cache = {'at': 0, 'list': []}
+cache = {'at': 0, 'list': [], 'routes': {}, 'groups': [], 'cable': set(), 'ports': None}
+USB_SYS = os.environ.get('MEZUZAH_USB_SYS', '/sys/bus/usb/devices')
+MARK = '@@dev@@'  # put before every device line, so the line is found even after a driver's stray bytes
+IPV4 = r'\d{1,3}(?:\.\d{1,3}){3}'
 
 
 def has_sane():
     return shutil.which('scanimage') is not None
 
 
+def same_id(dev):
+    # sane-airscan numbers its scanners (airscan:e0:Name, airscan:e1:Name) in the order it happens to find them;
+    # the number is not needed to open the scanner, so the same scanner is known by its name alone
+    return re.sub(r'^airscan:([a-z])[0-9a-f]+:', r'airscan:\1:', dev)
+
+
+def by_cable(dev, name, kind):
+    """Is this way to the scanner the USB cable (and not the network)?"""
+    if dev.startswith('hpaio:'):
+        return dev.startswith('hpaio:/usb/')
+    if dev.startswith('escl:'):  # the cable (ipp-usb) answers on this computer itself
+        return bool(re.match(r'escl:https?://(localhost|127\.|\[::1\])', dev))
+    if dev.startswith('airscan:'):
+        return bool(re.search(r'ip=(127\.|::1)', kind)) if 'ip=' in kind else name.endswith('(USB)')
+    rest = dev.split(':', 1)[-1]
+    return not (re.search(IPV4, rest) or re.search(r'(^|[:/;])net', rest))
+
+
+def model_of(name):
+    m = re.sub(r'\[[0-9A-Fa-f]{4,}\]|\(USB\)', ' ', name)
+    m = re.sub(r'^\s*(HP|Hewlett[- ]Packard)\s+', '', m, flags=re.I)
+    return re.sub(r'[\s_]+', ' ', m).strip().lower()
+
+
+def usb_ports():
+    """What is plugged into this computer's USB ports right now. A change since the scanners were listed means that a
+    cable was plugged in or pulled out, so the list has to be made again."""
+    out = []
+    for f in sorted(glob.glob(os.path.join(USB_SYS, '*', 'devnum'))):
+        d = os.path.dirname(f)
+        try:
+            out.append((os.path.basename(d),) + tuple(open(os.path.join(d, n)).read().strip() for n in ('devnum', 'idVendor', 'idProduct')))
+        except Exception:
+            pass
+    return out
+
+
 def list_scanners(fresh=False):
-    if not fresh and cache['list'] and time.time() - cache['at'] < 60:
+    ports = usb_ports()
+    if not fresh and cache['list'] and time.time() - cache['at'] < 60 and ports == cache['ports']:
         return cache['list']
     if not has_sane():
         return []
     try:
         # some drivers print other bytes before the list: read it as bytes and keep only the device lines
-        raw = subprocess.run(['scanimage', '-f', '%d|%v %m%n', '-L'], capture_output=True, timeout=45).stdout
+        raw = subprocess.run(['scanimage', '-f', MARK + '%d|%v %m|%t%n', '-L'], capture_output=True, timeout=45).stdout
         out = raw.decode('utf8', 'replace')
     except Exception:
         out = ''
     found = []
     for line in out.splitlines():
-        m = re.search(r'([a-z][\w-]*:[^|\x00-\x1f]*)\|([^\x00-\x1f]*)$', line)
+        m = re.search(re.escape(MARK) + r'([^|\x00-\x1f]+)\|([^|\x00-\x1f]*)\|([^\x00-\x1f]*)$', line)
         if not m:
             continue
-        dev, name = m.group(1).strip(), re.sub(r'^eSCL\s+', '', m.group(2).strip()) or m.group(1).strip()
-        found.append({'id': dev, 'name': name})
-    # the same Wi-Fi scanner shows up a few times (airscan, escl, hpaio): one group per scanner
-    # (same address or same [serial] tag), and the best way to reach it from each group
+        dev, kind = m.group(1).strip(), m.group(3).strip()
+        name = re.sub(r'^(eSCL|WSD)\s+', '', m.group(2).strip()) or dev
+        found.append({'id': dev, 'name': name, 'kind': kind, 'usb': by_cable(dev, name, kind)})
+    # the same scanner shows up a few times (airscan, escl, hpaio – and again for the USB cable): one group per
+    # scanner (same network address, same [serial] tag, or the same model on the cable)
     def keys(d):
-        txt = d['id'] + ' ' + d['name']
-        return set(re.findall(r'\d{1,3}(?:\.\d{1,3}){3}', txt)) | set(re.findall(r'\[[0-9A-Fa-f]{4,}\]', txt)) or {d['id']}
+        k = marks_of(d['id'] + ' ' + d['name'] + ' ' + d['kind'])
+        if d['usb']:
+            k.add('usb ' + model_of(d['name']))
+        return k or {d['id']}
     groups = []  # [set of keys, [devices]]
     for d in found:
         k = keys(d)
         hit = [g for g in groups if g[0] & k]
         merged = [k, [d]]
         for g in hit:
-            merged[0] |= g[0]; merged[1] += g[1]; groups.remove(g)
+            merged[0] |= g[0]; merged[1] = g[1] + merged[1]; groups.remove(g)
         groups.append(merged)
+    # HP's own driver knows a Wi-Fi scanner by its model alone (no [serial] tag). When the one other scanner of that
+    # model is on the cable and has no Wi-Fi way yet, it is the same scanner
+    models = lambda g, usb: {model_of(d['name']) for d in g[1] if d['usb'] == usb}
+    for g in [g for g in groups if all(d['id'].startswith('hpaio:/net/') for d in g[1])]:
+        same = [o for o in groups if o is not g and models(o, True) & models(g, False) and not models(o, False)]
+        if len(same) == 1:
+            same[0][0] |= g[0]; same[0][1] += g[1]; groups.remove(g)
     rank = lambda d: 0 if d['id'].startswith('airscan:') else 1 if d['id'].startswith('hpaio:') else 2
-    best = {i: sorted(g[1], key=rank)[0] for i, g in enumerate(groups)}
-    lst = list(best.values())
-    cache.update(at=time.time(), list=lst)
+    lst, routes = [], {}
+    for g in groups:
+        usb = sorted([d for d in g[1] if d['usb']], key=rank)
+        net = sorted([d for d in g[1] if not d['usb']], key=rank)
+        # the cable first; the network (Wi-Fi) is kept as the way to fall back on
+        way = [d['id'] for d in (usb[:1] + net[:1])]
+        best = (usb or net)[0]
+        name = best['name'] + (' (USB)' if usb and '(USB)' not in best['name'] else '')
+        lst.append({'id': best['id'], 'name': name, 'via': 'usb' if usb else 'wifi'})
+        for d in g[1]:
+            routes[same_id(d['id'])] = way
+        g.append(way)
+    cable = {d['id'] for d in found if d['usb']}
+    cache.update(at=time.time(), list=lst, routes=routes, groups=groups, cable=cable, ports=ports)
     return lst
+
+
+def marks_of(txt):
+    """What tells one scanner from another in its names: its network address and its [serial] tag."""
+    return {ip for ip in re.findall(IPV4, txt) if not ip.startswith('127.')} | {t.upper() for t in re.findall(r'\[[0-9A-Fa-f]{4,}\]', txt)}
+
+
+def routes_of(device):
+    """The ways to reach this scanner, the best first (the USB cable, then Wi-Fi); None when it is not known."""
+    if not device:  # no scanner chosen: the first one found, or whatever SANE picks
+        return cache['routes'].get(same_id(cache['list'][0]['id'])) if cache['list'] else ['']
+    way = cache['routes'].get(same_id(device))
+    if way is None:
+        # the app still holds the name of a way that is gone (the cable was pulled out since it listed the scanners,
+        # or the other way round): the same scanner, the way it can be reached now
+        k = marks_of(device)
+        way = next((g[2] for g in cache['groups'] if g[0] & k), None)
+    return way
+
+
+def way_now(device):
+    """The ways to reach this scanner for a scan that starts now, the best first; None when it is not known."""
+    way = routes_of(device)
+    if way and way[0] in cache['cable'] and cache['at'] and usb_ports() == cache['ports']:
+        # on the cable, and nothing was plugged in or pulled out since the scanners were listed: the list is still
+        # right, so there is no need to look for scanners again before the scan (that takes about 15 seconds)
+        return way
+    # Wi-Fi, or a cable was touched: look again (while nothing changes – at most once a minute)
+    before = cache['at']
+    list_scanners()
+    way = routes_of(device)
+    if way is None and cache['at'] == before:  # the list was not made anew just now
+        list_scanners(True)
+        way = routes_of(device)
+    return way
 
 
 _glass = {}
@@ -292,6 +391,24 @@ def scan(device, dpi, region=None):
         if 'Invalid argument' not in err and 'unrecognized option' not in err:
             break
     raise RuntimeError(err)
+
+
+def scan_any(way, dpi, region=None):
+    """Scan through the first way that works: the USB cable, and when it fails – Wi-Fi."""
+    err = None
+    for i, dev in enumerate(way):
+        t0 = time.time()
+        try:
+            png = scan(dev, dpi, region)
+        except RuntimeError as e:
+            err = e
+            cache['at'] = 0  # something changed: look for the scanners again before the next scan
+            more = ' – trying the next way' if i + 1 < len(way) else ''
+            sys.stderr.write('%s scan failed through %s (%s)%s\n' % (time.strftime('%H:%M:%S'), dev or 'the default scanner', e, more))
+            continue
+        sys.stderr.write('%s scanned through %s in %.1f s\n' % (time.strftime('%H:%M:%S'), dev or 'the default scanner', time.time() - t0))
+        return png
+    raise err or RuntimeError('scan failed')
 
 
 # ---------- how strong this computer is (for choosing the Qwen size) ----------
@@ -415,15 +532,13 @@ class Handler(BaseHTTPRequestHandler):
                     region = v
         except Exception:
             region = None
-        known = list_scanners()
-        if device and not any(d['id'] == device for d in known):
-            known = list_scanners(True)
-            if not any(d['id'] == device for d in known):
-                return self.json(400, {'ok': False, 'error': 'Unknown scanner – look for scanners again'})
+        way = way_now(device)
+        if way is None:
+            return self.json(400, {'ok': False, 'error': 'Unknown scanner – look for scanners again'})
         if not scan_lock.acquire(blocking=False):
             return self.json(409, {'ok': False, 'error': 'The scanner is busy'})
         try:
-            png = scan(device, dpi, region)
+            png = scan_any(way, dpi, region)
         except Exception as e:
             return self.json(500, {'ok': False, 'error': str(e)})
         finally:

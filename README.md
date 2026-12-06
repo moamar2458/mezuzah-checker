@@ -253,5 +253,16 @@ app/js/spots.js       marked places        app/js/i18n.js      Hebrew / English
 ## Wi-Fi scanner (eSCL)
 The PC program talks to Wi-Fi scanners itself (eSCL / AirScan, e.g. HP DeskJet/OfficeJet 5200), found automatically on the network or by typing the scanner's address. No SANE needed; works from any browser.
 
+## Scanner on a USB cable first, Wi-Fi as the fallback (version 1.0.14, `install/scan-helper.py` 1.4)
+- A scanner that is connected by a USB cable and by Wi-Fi is shown once in the list, with "(USB)", and is scanned through the cable.
+  On Ubuntu the cable works without a driver from HP (`ipp-usb` + `sane-airscan`, both part of Ubuntu); HP's own USB driver
+  (`hpaio:/usb/…`) cannot open the scanner while `ipp-usb` holds it.
+- When the scan through the cable fails, the same scan is done over Wi-Fi. A scanner name the app still holds from before
+  (the Wi-Fi name, or the USB name after the cable was pulled out) is matched to the same scanner by its `[serial]` tag or address.
+- On the cable the helper no longer looks for scanners before every scan (that took about 15 seconds after each pause of a
+  minute); it looks again only when something was plugged into or pulled out of a USB port, or when a scan failed.
+- Measured on the HP DeskJet/OfficeJet 5200: the scan itself takes the same time both ways (75 dpi look about 5 s, a klaf at
+  600 dpi about 30 s). Over Wi-Fi half of the tries waited about 80 s for the printer to answer; the cable did not.
+
 ## Firefox
 Firefox's fingerprinting protection changes canvas pixels. `app/js/pixels.js` checks this once and then reads pixels through a video frame (exact). If both ways are changed, the app explains how to turn the protection off for the site.
