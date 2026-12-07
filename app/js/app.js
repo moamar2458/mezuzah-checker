@@ -2186,7 +2186,11 @@ async function connectPc() {
   let h = `Qwen: <b>${okTxt(qwen)}</b> · ${T('STaM library', 'ספריית סת״ם')}: <b>${okTxt(lib)}</b>.`;
   if (qwen !== 'ok' || lib !== 'ok') {
     if (perm === 'denied') h += ` ${T('The browser was told not to let this site reach this computer. To change it: press the icon left of the address (🔒 / ⚙) → "Local network access" (or "Apps on this device") → Allow, then press this button again.', 'נאמר לדפדפן לא לתת לאתר להתחבר למחשב הזה. כדי לשנות: לחץ על הסמל שמשמאל לכתובת (🔒 / ⚙) ← "גישה לרשת המקומית" (או "אפליקציות במכשיר הזה") ← אפשר, ואז לחץ שוב על הכפתור הזה.')}`;
-    else h += ` ${T('If the browser asked and you allowed it, the programs are not running on this computer: press "Download & install all" (once). On the PC you can also open the checker from the PC program:', 'אם הדפדפן שאל ואישרת, התוכנות לא פועלות במחשב הזה: לחץ "הורד והתקן הכול" (פעם אחת). במחשב אפשר גם לפתוח את הבודק דרך תוכנת המחשב:')} <a href="${LOCAL_URL}">${LOCAL_URL}</a>`;
+    else {
+      // Firefox does not tell the page whether it was blocked: say both
+      if (perm !== 'granted') h += ` ${T('If the browser asked and you pressed Block: press the icon left of the address → permissions → "Local network" / "devices on this computer" → Allow, then press this button again.', 'אם הדפדפן שאל ולחצת "חסום": לחץ על הסמל שמשמאל לכתובת ← הרשאות ← "רשת מקומית" / "מכשירים במחשב הזה" ← אפשר, ואז לחץ שוב על הכפתור הזה.')}`;
+      h += ` ${T('If you allowed it, the programs are not running on this computer: press "Download & install all" (once). On the PC you can also open the checker from the PC program:', 'אם אישרת, התוכנות לא פועלות במחשב הזה: לחץ "הורד והתקן הכול" (פעם אחת). במחשב אפשר גם לפתוח את הבודק דרך תוכנת המחשב:')} <a href="${LOCAL_URL}">${LOCAL_URL}</a>`;
+    }
   }
   info.innerHTML = h;
   await aiStatus(true); showAiLine();
