@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>בודק מזוזות</title>
+<link rel="icon" href="icon.svg">
+<style>
+:root{--bg:#f6f4ef;--card:#fff;--ink:#1d1b16;--mute:#6b665b;--line:#ddd6c6;--acc:#1f3047;--ok:#2f6b3a;--bad:#9a3b1f;--warn:#8a5a00}
+@media (prefers-color-scheme:dark){:root{--bg:#16140f;--card:#211e17;--ink:#eee8da;--mute:#a59e8d;--line:#3a352a;--acc:#9fb6d6;--ok:#7fc28b;--bad:#e88b6a;--warn:#e0b25a}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--ink);font:18px/1.6 "Noto Sans Hebrew",system-ui,sans-serif;padding:16px}
+.box{width:100%;max-width:560px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:24px 26px}
+h1{margin:0 0 4px;font-size:24px;display:flex;align-items:center;gap:12px}
+h1 img{width:44px;height:44px;border-radius:10px}
+.sub{color:var(--mute);font-size:15px;margin-bottom:16px}
+.row{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
+.row .s{width:26px;flex:none;text-align:center;font-weight:700}
+.row .s.ok{color:var(--ok)}.row .s.bad{color:var(--bad)}.row .s.wait{color:var(--mute)}
+.row b{display:block;font-weight:600}
+.row .do{font-size:15px;color:var(--warn);margin-top:2px}
+code{direction:ltr;unicode-bidi:embed;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:14px}
+.btns{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}
+button{font:inherit;font-size:16px;border-radius:10px;padding:9px 18px;cursor:pointer;border:1px solid var(--line);background:transparent;color:var(--ink)}
+button.go{background:var(--acc);border-color:var(--acc);color:var(--card);font-weight:700}
+.ver{color:var(--mute);font-size:12px;margin-top:14px;text-align:center}
+</style>
+</head>
+<body>
+<div class="box">
+  <h1><img src="icon-192.png" alt="">בודק מזוזות</h1>
+  <div class="sub" id="sub">מפעיל את מה שהבודק צריך…</div>
+  <div id="rows"></div>
+  <div class="btns" id="btns" hidden>
+    <button class="go" id="go">המשך לבודק</button>
+    <button id="again">בדוק שוב</button>
+  </div>
+  <div class="ver" id="ver"></div>
+</div>
+<script>
+// The desktop program's first page: checks what the checker needs on this computer, says in Hebrew what is
+// missing and what to do, and goes on to the checker by itself when everything runs.
+const $ = (id) => document.getElementById(id);
+const win = /windows/i.test(navigator.userAgent);
+const INSTALL = 'בבודק: הגדרות ← "⬇ הורד והתקן הכול", ואחר כך סגור את הבודק ופתח אותו שוב.';
+function rows(s, final) {
+  const out = [['ok', 'תוכנת המחשב', '']];
+  if (s.ollama === 'ok' && s.qwen) out.push(['ok', 'Qwen (בינה מקומית)', '']);
+  else if (s.ollama === 'ok') out.push([final ? 'bad' : 'wait', 'Qwen (בינה מקומית)', 'Ollama פועל, אבל Qwen עוד לא הורד. ' + INSTALL]);
+  else if (s.ollama === 'off') out.push([final ? 'bad' : 'wait', 'Qwen (בינה מקומית)', win
+    ? 'Ollama מותקן אבל לא פועל. פתח את "Ollama" מתפריט התחל, ואז לחץ "בדוק שוב".'
+    : 'Ollama מותקן אבל לא פועל. פתח טרמינל (Ctrl+Alt+T), הקלד <code>sudo systemctl start ollama</code> ולחץ Enter, ואז לחץ "בדוק שוב".']);
+  else out.push(['bad', 'Qwen (בינה מקומית)', 'Ollama ו־Qwen לא מותקנים במחשב. ' + INSTALL]);
+  if (s.library === 'ok') out.push(['ok', 'ספריית סת״ם', '']);
+  else if (s.library === 'missing') out.push(['bad', 'ספריית סת״ם', 'הספרייה לא מותקנת במחשב. ' + INSTALL]);
+  else out.push([final ? 'bad' : 'wait', 'ספריית סת״ם', final ? 'הספרייה לא עלתה. סגור את הבודק ופתח אותו שוב.' : 'עולה…']);
+  return out;
+}
+function show(s, final) {
+  $('rows').innerHTML = rows(s, final).map(([st, name, todo]) =>
+    `<div class="row"><span class="s ${st}">${st === 'ok' ? '✓' : st === 'bad' ? '✗' : '…'}</span><div><b>${name}</b>${todo ? `<div class="do">${todo}</div>` : ''}</div></div>`).join('');
+  if (s.version) $('ver').textContent = `גרסה ${s.version}`;
+}
+let tries = 0;
+async function check() {
+  let s = null;
+  try { s = await (await fetch('/desktop/status', { cache: 'no-store' })).json(); } catch { /* the PC program is not answering */ }
+  if (!s) {
+    $('sub').textContent = 'תוכנת המחשב לא עונה.';
+    $('rows').innerHTML = '<div class="row"><span class="s bad">✗</span><div><b>תוכנת המחשב</b><div class="do">סגור את הבודק ופתח אותו שוב מהסמל.</div></div></div>';
+    $('btns').hidden = false; return;
+  }
+  const all = s.ollama === 'ok' && s.qwen && s.library === 'ok';
+  const final = all || ++tries >= 12 || (s.ollama === 'missing' && s.library === 'missing');
+  show(s, final);
+  if (all) { $('sub').textContent = 'הכול מוכן – פותח את הבודק…'; setTimeout(() => location.replace('./'), 500); return; }
+  if (!final) { setTimeout(check, 1000); return; }
+  $('sub').textContent = 'הבודק עובד גם כך, אבל בלי מה שמסומן ב־✗:';
+  $('btns').hidden = false;
+}
+$('go').onclick = () => location.replace('./');
+$('again').onclick = () => { tries = 0; $('btns').hidden = true; $('sub').textContent = 'בודק שוב…'; check(); };
+check();
+</script>
+</body>
+</html>

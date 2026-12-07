@@ -598,9 +598,37 @@ function stopStam() { if (stamChild) { try { stamChild.kill(); } catch { /* gone
 process.on('exit', stopStam);
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { stopStam(); process.exit(0); });
 
+// ---------- the desktop program (pc/desktop.js): what runs, and a clean way to close ----------
+// Only from this computer, and only yes/no answers – no customer data.
+const fromThisPc = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+function ollamaInstalled() {
+  const list = process.platform === 'win32'
+    ? [path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Ollama', 'ollama.exe')]
+    : ['/usr/local/bin/ollama', '/usr/bin/ollama', '/snap/bin/ollama', path.join(os.homedir(), '.local', 'bin', 'ollama')];
+  return list.some((f) => fs.existsSync(f));
+}
+async function desktopStatus() {
+  const out = { server: true, version: null, os: process.platform, ollama: 'missing', qwen: false, library: STAM_DIR ? 'off' : 'missing' };
+  try { out.version = (fs.readFileSync(path.join(APP, 'js', 'version.js'), 'utf8').match(/APP_VERSION = '([\d.]+)'/) || [])[1] || null; } catch { /* no version file */ }
+  try {
+    const r = await fetch(`${OLLAMA}/api/tags`, { signal: AbortSignal.timeout(2500) });
+    const j = await r.json(); out.ollama = 'ok'; out.qwen = (j.models || []).some((m) => /^qwen3\.5/.test(m.name || ''));
+  } catch { out.ollama = ollamaInstalled() ? 'off' : 'missing'; }
+  if (STAM_DIR) {
+    try { if ((await fetch(`${STAM}/api/status`, { signal: AbortSignal.timeout(2000) })).ok) out.library = 'ok'; } catch { /* not answering */ }
+    if (out.library !== 'ok' && stamChild) out.library = 'starting';
+  }
+  return out;
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const p = decodeURIComponent(req.url.split('?')[0]);
+    if (p === '/desktop/status' && fromThisPc(req)) return send(res, 200, await desktopStatus());
+    if (p === '/desktop/quit' && req.method === 'POST' && fromThisPc(req)) {
+      // the app window was closed: close the library with this program, then end (works the same on Windows)
+      send(res, 200, { ok: true }); stopStam(); setTimeout(() => process.exit(0), 200); return;
+    }
     if (p.startsWith('/api/')) {
       // the phone app may also be opened from GitHub Pages; only that page may talk to this PC (and only with a pairing code)
       if (req.headers.origin === 'https://moamar2458.github.io') {

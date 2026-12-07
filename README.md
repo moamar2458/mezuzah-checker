@@ -45,6 +45,13 @@ A free, offline phone app that helps a sofer check a mezuzah from a photo.
    Then run `tailscale serve status` in a command window to see your PC's address,
    like `https://my-pc.tail1234.ts.net`.
 
+**The desktop program (one icon)** – the easiest way on the PC
+- Ubuntu: run once `bash pc/install-desktop.sh` → the icon **בודק מזוזות** appears on the desktop and in the apps menu.
+- Windows: double-click `pc\install-desktop.bat` once → the icon **Mezuzah Checker** appears on the desktop and in the Start menu.
+- One click on the icon starts the PC program, the סת"ם library and checks Ollama/Qwen, then opens the checker in its own
+  window (Chrome/Edge app window – no address bar, no terminal). If something is missing it says in Hebrew what to do.
+  Closing the window closes the PC program and the library and takes Qwen out of memory. Logs: `~/.local/share/mezuzah-checker/`.
+
 **On Ubuntu (instead of Windows)**
 1. In a terminal: `cd ~/checker` then `./start-ubuntu.sh` – keep the window open.
 2. It shares the PC privately on Tailscale port **8443** (it never touches other things this PC shares, and is not public).
