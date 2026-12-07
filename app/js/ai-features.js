@@ -6,13 +6,9 @@
 import { ask } from './ai-local.js';
 import { LETTERS } from './reference.js';
 import { HELP_GUIDE } from './help-guide.js';
-
-const SOFER = 'אתה עוזר לסופר סת״ם שבודק מזוזות. ענה תמיד בעברית פשוטה וקצרה. אל תחליט אם המזוזה כשרה או פסולה – רק עזור לסופר להסתכל. ' +
-  'בקיצורים כתוב ״ ולא ".';
 // The app and Qwen work as one: the APP knows from the text of the mezuzah which letter must be in each place,
 // and tells Qwen. Qwen never guesses which letter it is – it only judges the shape, by the sofer's rules, and explains.
-const KNOWN = 'את האות במקום הזה קובעת האפליקציה לפי נוסח המזוזה – אל תנחש איזו אות זו ואל תאמר שזו אות אחרת. ' +
-  'תפקידך: לשפוט רק את הצורה של האות הזאת לפי הכללים של הסופר, ולהסביר.';
+import { SOFER, KNOWN, q, rulesText, spotQuestion, readSpotAnswer } from './spot-prompt.js';
 /** "By the text, here must be the letter ע, in the word «…», on line 4." (+ what the letter AI sees, when it differs) */
 export function placeText({ letter, word, line, seen }) {
   if (!letter) return '';
@@ -20,25 +16,17 @@ export function placeText({ letter, word, line, seen }) {
   if (seen && seen !== letter) t += `הבינה של האפליקציה (שמזהה אותיות) רואה כאן צורה שדומה ל־${seen}. הסבר מה בצורה גורם לה להיראות כמו ${seen} ולא כמו ${letter} (למשל איזה קו חסר, ארוך או קצר מדי).\n`;
   return t;
 }
-const q = (t) => String(t || '').replace(/([א-ת])["“”]([א-ת])/g, '$1״$2').replace(/"/g, '״');
-const rulesText = (rules, max = 12) => (rules || []).slice(-max).map((r, i) => `${i + 1}. ${r.letters && r.letters.length ? `(אות ${r.letters.join(', ')}) ` : ''}${q(r.rule)} [${r.verdict === 'kosher' ? 'כשר' : r.verdict === 'mehudar' ? 'הידור' : r.verdict === 'style' ? 'כתב' : 'פסול'}]`).join('\n');
 
 /**
  * Item 6 + 11: what may be wrong in this place (short), and how serious it looks: 1 light, 2 medium, 3 serious.
+ * With halachot from the סת"ם library: a short question to the sofer about the place, based on one halacha (its book
+ * and siman come back in `halacha`, taken from the list – never from Qwen's words).
  * The question is short and has no example sentences: a small model copies an example instead of looking at the picture.
  */
-export async function explainSpot({ image, letter, word, line, seen, note, kindHe, rules, base = 2 }) {
-  const r = await ask({
-    system: `${SOFER}\n${KNOWN}`, images: [image], max: 60,
-    schema: { type: 'object', properties: { why: { type: 'string' }, level: { type: 'integer', enum: [1, 2, 3] } }, required: ['why', 'level'] },
-    text: `בתמונה, במרכז (בין ארבע הפינות האדומות): ${letter ? `האות ${letter}` : 'מקום במזוזה'}${word ? ` מהמילה «${q(word)}»` : ''}${line ? `, שורה ${line}` : ''}.\n` +
-      (seen && seen !== letter ? `הבינה של האפליקציה רואה כאן צורה שדומה ל־${seen}.\n` : '') +
-      `החשד של האפליקציה: ${q(kindHe || '')}${note ? ` – «${q(note)}»` : ''}.\n` +
-      (rules && rules.length ? `כללים של הסופר למקום כזה:\n${rulesText(rules, 3)}\n` : '') +
-      'why = משפט אחד קצר (עד 10 מילים) במילים שלך: מה רואים בתמונה במקום החשוד עצמו – באיזה חלק של האות, ומה קורה שם. ' +
-      `level = 3 אם זה עלול לפסול, 2 אם לא ברור, 1 אם קל או עניין של יופי (בדרך כלל לחשד כזה: ${base}).`,
-  });
-  return { why: String(r.why || '').trim().slice(0, 160), level: [1, 2, 3].includes(r.level) ? r.level : 2 };
+export async function explainSpot({ image, halachot = [], ...place }) {
+  const p = spotQuestion({ ...place, halachot });
+  const r = await ask({ system: p.system, images: [image], max: p.max, schema: p.schema, text: p.text });
+  return readSpotAnswer(r, halachot);
 }
 
 /** Item 8: the sofer's own question about a place, answered with his rules. */

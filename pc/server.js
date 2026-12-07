@@ -32,6 +32,7 @@ const LAN = process.argv.includes('--lan');
 const AUTO_MIN = Number(process.env.MZ_MIN_REAL || MIN_REAL); // real letters needed before training starts by itself
 const AUTO_EVERY = Number(process.env.MZ_TRAIN_EVERY || 300); // retrain after this many new letters
 const OLLAMA = (process.env.OLLAMA_HOST && /^https?:/.test(process.env.OLLAMA_HOST) ? process.env.OLLAMA_HOST : 'http://127.0.0.1:11434').replace(/\/+$/, '');
+const STAM = (process.env.STAM_URL && /^https?:/.test(process.env.STAM_URL) ? process.env.STAM_URL : 'http://127.0.0.1:8770').replace(/\/+$/, ''); // the סת"ם library app
 const EPOCHS = Number(arg('--epochs', process.env.MZ_EPOCHS || 10));
 
 const types = {
@@ -394,6 +395,16 @@ async function api(req, res, p) {
       if (r.body) for await (const chunk of r.body) res.write(chunk);
       return res.end();
     } catch { return send(res, 502, { error: 'The local AI (Ollama) is not running on the PC' }); }
+  }
+  // the סת"ם library (a separate app on this PC, ~/sofer-library): the halachot of one letter, for the phone
+  if (p === '/api/stam/letter' && m === 'GET') {
+    if (user.role !== 'owner') return send(res, 403, { error: 'owner only' });
+    const q = new URL(req.url, 'http://x').searchParams;
+    const k = String(q.get('k') || '').slice(0, 2), issue = String(q.get('issue') || '').replace(/[^a-z]/g, '').slice(0, 20);
+    try {
+      const r = await fetch(`${STAM}/api/letter?k=${encodeURIComponent(k)}&issue=${issue}`, { signal: AbortSignal.timeout(4000) });
+      return send(res, r.status, await r.text());
+    } catch { return send(res, 502, { error: 'The סת"ם library is not running on the PC' }); }
   }
   if (p === '/api/pdf' && m === 'POST') {
     if (!tools.pdf) return send(res, 400, { error: 'no-pdftoppm' });

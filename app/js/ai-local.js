@@ -274,7 +274,10 @@ function prompt(raw) {
       'כתוב כלל שמסביר איך מזהים את הכתב שהסופר בחר (באיזו אות ומה בצורה שלה), בלי לכתוב את שם של אף כתב (השם נוסף לבד). verdict = "style". letters = האותיות שהסופר הזכיר (אות עברית אחת בכל פריט). kinds = ["style"]. lookAt = על מה להסתכל, במשפט קצר.';
   }
   return head + `המקום: האות ${item.letter || '?'} (לפי האפליקציה)` + (item.issueKind ? `, סוג החשד: ${KIND_HE[item.issueKind] || item.issueKind}` : '') +
-    (item.note ? `, האפליקציה כתבה: «${item.note}»` : '') + `.\nהסופר ענה: ${VERDICT_HE[item.verdict] || item.verdict}.\nההסבר של הסופר: «${item.why}»\n` +
+    (item.note ? `, האפליקציה כתבה: «${item.note}»` : '') + '.\n' +
+    // the halacha from the סת"ם library that the sofer was asked about (his answer confirms or corrects how it applies here)
+    (item.halacha ? `האפליקציה שאלה את הסופר: «${heQuotes(item.asked || '')}», לפי ההלכה: «${heQuotes(item.halacha.text)}» (${heQuotes(item.halacha.title)}, ${heQuotes(String(item.halacha.label || '').replace(/ · /g, ', '))}).\n` : '') +
+    `הסופר ענה: ${VERDICT_HE[item.verdict] || item.verdict}.\nההסבר של הסופר: «${item.why}»\n` +
     (item.image ? 'מצורפת תמונה של האות (המקום החשוד באמצע).\n' : '') +
     'verdict = התשובה של הסופר. letters = האותיות שהכלל חל עליהן (אות עברית אחת בכל פריט; אם הכלל על כל האותיות – רשימה ריקה). ' +
     `kinds = סוגי החשד שהכלל מדבר עליהם (אחד או יותר), מתוך הרשימה: ${KINDS.map((k) => `${k} = ${KIND_HE[k]}`).join('; ')}. lookAt = על מה להסתכל, במשפט קצר.`;
@@ -295,6 +298,7 @@ async function makeRule(item) {
     letters, kinds: (j.kinds || []).filter((k) => KINDS.includes(k)), verdict: j.verdict || item.verdict || 'style',
     from: { kind: item.kind, why: item.why, letter: item.letter || null, verdict: item.verdict || null, scanUid: item.scanUid || null, style: item.to || null },
     img: item.image || null, // the picture the rule came from (shown when two rules disagree)
+    src: item.halacha ? { text: item.halacha.text, title: item.halacha.title, label: item.halacha.label } : null, // the halacha the sofer was asked about
   };
 }
 

@@ -32,6 +32,7 @@ import { aiStatus, learnFromWords as aiLearn, workQueue, getRules, deleteRule, p
 import { checkShape, joinCheck } from './ai-features.js';
 import { stitchParts, joinImage } from './stitch.js';
 import { explainSpot, askSpot, guessLetter, customerSummary, reminderText, findConflicts, whichCustomer, helpAnswer } from './ai-features.js';
+import { letterRules, sourceText } from './stam-lib.js';
 import { KIND_WORDS } from './level.js';
 import { guessQuad, partImage } from './frame.js';
 import { findLightSpots } from './lightcheck.js';
@@ -1388,7 +1389,7 @@ function fillIssueList() {
     showAiWhy(li, is);
     for (const r of is.rules || []) {
       const rn = document.createElement('span'); rn.className = `rule-note${r.verdict === 'kosher' ? ' ok' : ''}`;
-      rn.textContent = `${r.verdict === 'kosher' ? '✓' : '📏'} ${T('Your rule', 'כלל שלך')}${r.verdict === 'kosher' ? T(' (kosher)', ' (כשר)') : ''}: ${r.rule}${r.lookAt ? ` – ${r.lookAt}` : ''}`;
+      rn.textContent = `${r.verdict === 'kosher' ? '✓' : '📏'} ${T('Your rule', 'כלל שלך')}${r.verdict === 'kosher' ? T(' (kosher)', ' (כשר)') : ''}: ${r.rule}${r.lookAt ? ` – ${r.lookAt}` : ''}${r.src ? ` (📖 ${sourceText(r.src)})` : ''}`;
       li.querySelector('.body').appendChild(rn);
     }
     li.querySelector('.body').onclick = () => focusIssue(k);
@@ -1491,7 +1492,7 @@ async function saveAnswer(is, k, verdict, li, why, fromUndo = false) {
   const key = scan ? `spot:${scan.uid}:${is.sv ?? `${Math.round(is.x)},${Math.round(is.y)}`}` : null;
   if (!fromUndo) { const after = { ...is.answer }; pushUndo({ label: T('answer', 'תשובה'), undo: () => restoreAnswer(is, before, key), redo: () => restoreAnswer(is, after, key) }); }
   if (!is.answer.why && fromUndo && key) await forgetKey(key);
-  if (is.answer.why && scan) learnFromWords({ key, kind: 'spot', letter: label || null, verdict, why: is.answer.why, issueKind: is.kind, note: is.why || is.note || '', image: spotImage(current, is) || (sv ? viewPng(sv.zoom) : null), scanUid: scan.uid, place: k });
+  if (is.answer.why && scan) learnFromWords({ key, kind: 'spot', letter: label || null, verdict, why: is.answer.why, issueKind: is.kind, note: is.why || is.note || '', image: spotImage(current, is) || (sv ? viewPng(sv.zoom) : null), scanUid: scan.uid, place: k, halacha: is.aiSrc || null, asked: is.aiSrc ? is.aiWhy : null });
   // kosher = the letter is a good example of itself: it goes into the letter library (training the letter AI)
   if (verdict === 'kosher' && scan && is.li !== undefined && current.boxes && current.boxes[is.li]) {
     const b = current.boxes[is.li].b;
@@ -1620,7 +1621,7 @@ function drawSpot() {
   $('spotTitle').textContent = cat && at >= 0
     ? `${T('Place', 'מקום')} ${spot.k + 1} · ${at + 1} ${T('of', 'מתוך')} ${ids.length} ${T(cat[2], cat[3])}`
     : `${T('Place', 'מקום')} ${spot.k + 1} ${T('of', 'מתוך')} ${n}`;
-  $('spotWhy').textContent = (is.why || is.note || '') + (is.aiWhy ? `\n🤖 ${is.aiWhy}` : '');
+  $('spotWhy').textContent = (is.why || is.note || '') + (is.aiWhy ? `\n🤖 ${is.aiWhy}` : '') + (is.aiWhy && is.aiSrc ? `\n📖 ${sourceText(is.aiSrc)}: «${is.aiSrc.text}»` : '');
   $('spotWhy').classList.toggle('ok', !!is.okLike && (!is.answer || is.answer.verdict === 'kosher'));
   const okNote = is.okLike ? [...(is.rules || []).filter((r) => r.verdict === 'kosher').map((r) => r.rule), ...((is.prevKind ?? is.taughtKind) === 'good' && (is.prevNote ?? is.taughtNote) ? [is.prevNote ?? is.taughtNote] : [])] : [];
   $('spotOk').hidden = !okNote.length;
@@ -2074,7 +2075,7 @@ async function addRuleNotes(issues) {
   const rules = await getRules();
   for (const is of issues) {
     const rr = rulesFor(rules, is);
-    if (rr.length) is.rules = rr.map((r) => ({ id: r.id, rule: r.rule, lookAt: r.lookAt, verdict: r.verdict }));
+    if (rr.length) is.rules = rr.map((r) => ({ id: r.id, rule: r.rule, lookAt: r.lookAt, verdict: r.verdict, src: r.src || null }));
     markOkLike(is);
   }
 }
@@ -2401,6 +2402,7 @@ let explainJob = 0;
 function showAiWhy(li, is) {
   const el = li.querySelector('.ai-why'); if (!el) return;
   el.textContent = is.aiWhy ? `🤖 ${is.aiWhy}${is.aiLevel ? ` · ${[, T('light', 'קל'), T('not clear', 'לא ברור'), T('serious', 'חמור')][is.aiLevel]}` : ''}` : '';
+  if (is.aiWhy && is.aiSrc) { const s = document.createElement('span'); s.className = 'ai-src'; s.textContent = `📖 ${sourceText(is.aiSrc)}: «${is.aiSrc.text}»`; el.appendChild(s); }
 }
 const isRed = (is) => !is.answer && !is.okLike;
 const EXPLAIN_AUTO = 6; // Qwen explains this many red places by itself after a check; any other one when the sofer opens it
@@ -2422,8 +2424,13 @@ async function explainSpots(res) {
     if (!is) break;
     if (current === res) $('aiReportLine').textContent = `🤖 ${T(`Qwen is explaining the red places (${Math.min(n + 1, total)} of ${total}; tap any place and it explains that one next)`, `Qwen מסביר את המקומות האדומים (${Math.min(n + 1, total)} מתוך ${total}; גע במקום כלשהו והוא יסביר אותו מיד אחר כך)`)}`;
     try {
-      const r = await explainSpot({ image: spotImage(res, is), letter: is.expect || is.label || '', word: is.word, line: is.line, seen: is.seen, kind: is.kind, note: is.why || is.note, kindHe: kindHe(is.kind), rules: rulesFor(rules, is), base: Math.round(BASE_SEV[is.kind] ?? 2) });
+      // the halachot of this letter for this kind of mark, from the סת"ם library (when it runs on the PC)
+      const letter = is.expect || is.label || '';
+      const lr = await letterRules(letter, is.kind).catch(() => null);
+      const r = await explainSpot({ image: spotImage(res, is), letter, word: is.word, line: is.line, seen: is.seen, kind: is.kind, note: is.why || is.note, kindHe: kindHe(is.kind), rules: rulesFor(rules, is), base: Math.round(BASE_SEV[is.kind] ?? 2),
+        halachot: (lr && lr.rules) || [], like: (lr && lr.like) || [] });
       is.aiWhy = r.why; is.aiLevel = r.level;
+      is.aiSrc = r.halacha ? { text: r.halacha.text, title: r.halacha.title, label: r.halacha.label } : null;
     } catch { is.aiTried = true; if (!(await aiOk())) break; }
     n++;
     for (const li of $('issueList').children) if (li._is === is) showAiWhy(li, is);
@@ -3224,7 +3231,7 @@ function placeWords(is, k, n) {
   if (is.label) where.push(`האות ${HE_LETTER[is.label] || is.label}`);
   if (is.word) where.push(`במילה ${is.word}`);
   const out = [`מקום ${k + 1} מתוך ${n}.`, where.length ? `${where.join(', ')}.` : '', `${is.why || ''}.`];
-  if (is.aiWhy) out.push(is.aiWhy + '.');
+  if (is.aiWhy) out.push(is.aiWhy + (is.aiSrc ? ` לפי ${sourceText(is.aiSrc)}.` : '.'));
   if (is.okLike) out.push('אמרת בעבר שמקום כזה כשר.');
   if (is.answer) out.push(`כבר ענית: ${VERDICT_HE[is.answer.verdict] || ''}.`);
   return out.filter(Boolean).join(' ');
@@ -3602,7 +3609,7 @@ async function fillRules() {
       <div class="small from"></div><div class="row"><button type="button" class="primary sv">💾 ${T('Save', 'שמור')}</button><button type="button" class="danger dl">🗑 ${T('Delete', 'מחק')}</button></div>`;
     if (r.img) d.querySelector('img').src = `data:image/jpeg;base64,${r.img}`;
     d.querySelector('.rt').value = r.rule; d.querySelector('.rv').value = r.verdict; d.querySelector('.rl').value = (r.letters || []).join(' '); d.querySelector('.rk').value = r.lookAt || '';
-    d.querySelector('.from').textContent = `${T('From your words', 'מהמילים שלך')}: "${(r.from && r.from.why) || ''}" · ${dateStr(r.date)}${r.edited ? ` · ${T('fixed by you', 'תוקן על ידך')} ${dateStr(r.edited)}` : ''}`;
+    d.querySelector('.from').textContent = `${T('From your words', 'מהמילים שלך')}: "${(r.from && r.from.why) || ''}" · ${dateStr(r.date)}${r.edited ? ` · ${T('fixed by you', 'תוקן על ידך')} ${dateStr(r.edited)}` : ''}${r.src ? ` · 📖 ${sourceText(r.src)}` : ''}`;
     d.querySelector('.sv').onclick = async () => {
       const before = { rule: r.rule, verdict: r.verdict, letters: r.letters, lookAt: r.lookAt };
       const patch = { rule: d.querySelector('.rt').value.trim().slice(0, 300), verdict: d.querySelector('.rv').value, letters: [...new Set([...d.querySelector('.rl').value].filter((c) => c >= 'א' && c <= 'ת'))], lookAt: d.querySelector('.rk').value.trim().slice(0, 200) };
