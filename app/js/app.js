@@ -26,7 +26,7 @@ import { FONT_SHAPES } from './fontshapes.js';
 import { suggestLevel, LEVELS } from './level.js';
 import { queueScanUpdate } from './sync.js';
 import { openImageFile, FileProblem } from './fileread.js';
-import { homography, findKlaf } from './klaf.js';
+import { homography, findKlaf, textBlock } from './klaf.js';
 import { readPixels, pixelMode, pixelHelp } from './pixels.js';
 import { aiStatus, learnFromWords as aiLearn, workQueue, getRules, deleteRule, pendingCount, rulesFor, styleRules, viewPng, aiWarm } from './ai-local.js';
 import { checkShape, joinCheck } from './ai-features.js';
@@ -254,6 +254,7 @@ async function pickCustomer(c) {
     li.innerHTML = '<span></span><span class="sub"></span>';
     li.firstChild.textContent = itemLabel(it);
     li.lastChild.textContent = it.lastCheck ? T(`last ${dateStr(it.lastCheck)}`, `נבדקה ${dateStr(it.lastCheck)}`) : T('not checked yet', 'עוד לא נבדקה');
+    li.dataset.name = it.name;
     li.onclick = () => { state.target = { customer: c, item: it }; for (const x of ul.children) x.classList.toggle('sel', x === li); $('whoGo').hidden = false; showRoomBox(it); };
     ul.appendChild(li);
   }
@@ -704,12 +705,21 @@ async function cropToKlaf(img) {
  * Where the klaf lies on a scan of the scanner glass: { x0, y0, x1, y1 } as parts of the picture (0..1), with a small
  * margin – or null when there is no white glass / lid around it (a photo), or nothing was found.
  */
-async function klafBoxOf(img) {
+async function klafBoxOf(img, opt = {}) {
   const W = img.width, H = img.height, k = Math.min(1, 700 / Math.max(W, H));
   const w = Math.max(1, Math.round(W * k)), h = Math.max(1, Math.round(H * k));
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(img, 0, 0, w, h);
   const d = await readPixels(cx, 0, 0, w, h);
+  // a quick look at the whole glass (its width in mm is known): the block of writing, with room for the klaf around it.
+  // It is found also when the edge of the klaf is not (under a glass plate, a white klaf on a white lid).
+  if (opt.glassMm) {
+    const ppm = w / opt.glassMm, t = textBlock(d, w, h, ppm);
+    if (t) {
+      const m = 12 * ppm; // the klaf's margin around the writing (it is never this wide) – the frame page finds its edge
+      return { x0: Math.max(0, (t.x0 - m) / w), y0: Math.max(0, (t.y0 - m) / h), x1: Math.min(1, (t.x1 + m) / w), y1: Math.min(1, (t.y1 + m) / h) };
+    }
+  }
   // the klaf finder first: it also finds a klaf under a glass plate (lid open, black around the glass)
   const f = findKlaf(d, w, h);
   if (f && !f.full && f.cover > 0.02 && f.cover < 0.9) {
@@ -773,6 +783,7 @@ $('scanAddrGo').onclick = async () => {
     await findScanners(true);
   } catch (e) { $('scanMsg').textContent = e.message; }
 };
+const GLASS_MM = 215.9, GLASS_H_MM = 297; // the glass of a usual flatbed scanner (A4 / Letter; the HP 5200 too)
 /** Where scanning goes: the scanner helper on this computer, else the paired PC program, else nowhere. */
 async function scanRoute(fresh = false) {
   const h = await scanHelperStatus(fresh);
@@ -829,29 +840,31 @@ $('scanGo').onclick = async () => {
     if (!route) throw new Error(T('The scanner helper is not connected', 'עוזר הסורק לא מחובר'));
     const scanOnce = async (body) => createImageBitmap(await (await route.req('/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeout: 300000 })).blob());
     let img = null;
-    // Two steps, like a scanning program: a quick look at the whole glass to find the klaf, then only the klaf at full
-    // quality. That is much faster than scanning the whole glass at 600 or 1200 dpi, and the picture is not huge.
+    // Two steps, like a scanning program: a quick low-resolution look at the whole glass (a few seconds) to find where
+    // the klaf lies, then only that rectangle at full quality. The scanner head moves slowly at a high resolution
+    // (about 1 second for every millimetre at 1200 dpi), so the whole glass at 1200 dpi takes over 4 minutes, and the
+    // klaf alone about a third of that. Works the same through the USB cable and over Wi-Fi.
     if (route.region && dpi >= 300) {
+      let look = null;
       try {
         say('A quick look to find the klaf on the glass…', 'מבט מהיר כדי למצוא את הקלף על הזכוכית…');
-        const look = await scanOnce({ device, dpi: 75 });
-        const box = await klafBoxOf(look);
-        if (box) {
-          say('Scanning the klaf at full quality… (this can take a minute)', 'סורק את הקלף באיכות מלאה… (זה יכול לקחת דקה)');
-          img = await scanOnce({ device, dpi, region: box });
-          // the part that came back must look like what was asked for (else: the whole glass, the old way)
-          const want = ((box.x1 - box.x0) * look.width) / ((box.y1 - box.y0) * look.height), got = img.width / img.height;
-          if (Math.abs(want / got - 1) > 0.2) img = null;
-        }
-      } catch { img = null; }
+        look = await scanOnce({ device, dpi: 75 });
+      } catch { look = null; }
+      const box = look ? await klafBoxOf(look, { glassMm: GLASS_MM }) : null;
+      if (box) {
+        const mm = Math.round((box.y1 - box.y0) * GLASS_H_MM);
+        say(`Scanning only the klaf at full quality (${mm} mm)…`, `סורק רק את הקלף באיכות מלאה (${mm} מ״מ)…`);
+        try { img = await scanOnce({ device, dpi, region: box }); } catch { img = null; }
+      } else if (look) say('The klaf was not found on the quick look – scanning the whole glass…', 'הקלף לא נמצא במבט המהיר – סורק את כל הזכוכית…');
     }
     if (!img) {
-      say('Scanning… (this can take a minute)', 'סורק… (זה יכול לקחת דקה)');
+      if (!$('scanMsg').textContent.includes('–')) say('Scanning… (this can take a minute)', 'סורק… (זה יכול לקחת דקה)');
       img = await scanOnce({ device, dpi });
     }
     lap(`scanned in ${Date.now() - t0} ms`);
     $('scanBox').hidden = true; $('scanMsg').textContent = '';
     stopCamera();
+    state.rawScan = img; // kept as it came from the scanner, so the klaf can be cut out of it again later
     process(await cropToKlaf(img));
   } catch (e) { $('scanMsg').textContent = T('Scanning failed: ', 'הסריקה נכשלה: ') + e.message; }
   finally { $('scanGo').disabled = false; clearInterval(animT); $('scanAnim').hidden = true; }
@@ -894,6 +907,7 @@ const lap = (name) => { try { (window.__timing = window.__timing || []).push([na
 const ZOOM_MAX_PIXELS = 30e6; // a bigger picture (a whole scanner glass at 1200 dpi: 143 million) comes out black on a weak graphics card
 async function process(img) {
   if (parts.on && !parts.joined) { addPart(img); return; }
+  const raw = state.rawScan || null; state.rawScan = null; // the scan as it came from the scanner (only for a scan)
   try { window.__timing = []; } catch { /* ignore */ }
   lap('start');
   show('busy', false);
@@ -993,6 +1007,7 @@ async function process(img) {
   lap('print check');
   const scanId = await db.add('scans', scan);
   scan.id = scanId; state.lastScan = scan;
+  if (raw) keepRawScan(scan.uid, raw);
   lap('check saved');
   state.compare = null;
   if (t && res.ok) {
@@ -1219,6 +1234,7 @@ function applyCat() {
 function showReport(res, learned) {
   current = res;
   show('report', false);
+  showRecrop();
   const t = state.target;
   $('forLine').innerHTML = '';
   if (t) {
@@ -1677,9 +1693,31 @@ function openSpot(k) {
   if (!current || !current.issues[k]) return;
   spot.k = k; spot.dx = spot.dy = 0; selK = k; markPos(k);
   $('spotBox').hidden = false; document.body.classList.add('no-scroll');
+  spot.fitK = -1;
   drawSpot();
 }
 function closeSpot() { $('spotBox').hidden = true; document.body.classList.remove('no-scroll'); }
+/**
+ * The big zoom keeps its old look (a box: title, the picture, the buttons under it), and everything fits on the screen
+ * at once: the picture is as big as the height left by the texts and buttons allows, and the box is as wide as it.
+ */
+function fitSpot() {
+  const box = $('spotBox'), card = box.firstElementChild, cv = $('spotCanvas');
+  if (box.hidden) return;
+  const bs = getComputedStyle(box), cs = getComputedStyle(card);
+  const padY = parseFloat(bs.paddingTop) + parseFloat(bs.paddingBottom);
+  const padX = parseFloat(bs.paddingLeft) + parseFloat(bs.paddingRight);
+  const cardX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+  const maxW = Math.min(760, window.innerWidth - padX - 12) - cardX; // 12: the double frame around the box
+  for (let i = 0; i < 3; i++) { // the buttons may wrap to another line when the box gets narrower: measure again
+    const other = card.offsetHeight - cv.offsetHeight;
+    const w = Math.floor(Math.max(150, Math.min(maxW, window.innerHeight - padY - 12 - other)));
+    cv.style.width = cv.style.height = `${w}px`;
+    card.style.width = `${Math.min(maxW, Math.max(w, 340)) + cardX}px`;
+    card.style.maxWidth = '100%';
+  }
+}
+window.addEventListener('resize', () => { if (!$('spotBox').hidden) { fitSpot(); drawSpot(); } });
 function drawSpot() {
   const res = current, is = res.issues[spot.k];
   const n = res.issues.length, ids = shownIdx(), at = ids.indexOf(spot.k);
@@ -1697,6 +1735,7 @@ function drawSpot() {
   $('spotMarks').textContent = spot.marks ? T('🙈 Hide the mark', '🙈 הסתר את הסימון') : T('👁 Show the mark', '👁 הצג את הסימון');
   $('spotMarks').setAttribute('aria-pressed', spot.marks ? 'false' : 'true');
   $('spotPrev').disabled = at <= 0; $('spotNext').disabled = at < 0 || at >= ids.length - 1;
+  if (spot.fitK !== spot.k) { spot.fitK = spot.k; fitSpot(); } // another place: other texts above the picture
   const cv = $('spotCanvas');
   const css = cv.clientWidth || 360;
   const S = Math.min(2048, Math.round(css * (window.devicePixelRatio || 1)));
@@ -3039,35 +3078,64 @@ function showRoomBox(it) {
   $('roomList').hidden = true;
   $('roomMark').value = it.mark || '';
 }
-async function fillRoomList() {
-  const ul = $('roomList'); ul.innerHTML = '';
+/**
+ * The list of doors / rooms under a box: "➕ add to the list" first, then the sofer's list (✕ takes one off it).
+ * onPick(room) is called with the room chosen. A room typed in the box itself is not added to the list.
+ */
+async function fillRoomMenu(input, ul, onPick, current) {
+  const seq = (ul._seq = (ul._seq || 0) + 1);
+  const list = await roomList();
+  if (seq !== ul._seq) return; // a newer call (a click right after the focus) fills it
+  ul.innerHTML = '';
   const add = document.createElement('li'); add.className = 'room-add'; add.tabIndex = 0;
   add.textContent = `➕ ${T('Add to the list', 'הוסף לרשימה')}`;
-  add.onclick = async () => {
-    const v = (prompt(T('New door / room for the list:', 'דלת / חדר חדש לרשימה:'), $('roomInput').value.trim()) || '').trim();
+  const addNew = async () => {
+    const v = (prompt(T('New door / room for the list:', 'דלת / חדר חדש לרשימה:'), input.value.trim()) || '').trim();
     if (!v) return;
-    const list = await roomList(); if (!list.includes(v)) await db.set('roomList', [...list, v]);
-    pickRoom(v);
+    const l = await roomList(); if (!l.includes(v)) await db.set('roomList', [...l, v]);
+    onPick(v);
   };
+  add.onclick = addNew;
+  add.onkeydown = (e) => { if (e.key === 'Enter') addNew(); };
   ul.appendChild(add);
-  for (const r of await roomList()) {
-    const li = document.createElement('li'); li.tabIndex = 0; li.classList.toggle('on', r === roomSel);
+  for (const r of list) {
+    const li = document.createElement('li'); li.tabIndex = 0; li.classList.toggle('on', r === current);
     const n = document.createElement('span'); n.textContent = r; li.appendChild(n);
     const x = document.createElement('button'); x.type = 'button'; x.className = 'room-x'; x.textContent = '✕'; x.setAttribute('aria-label', T('Remove from the list', 'הסר מהרשימה'));
-    x.onclick = async (e) => { e.stopPropagation(); if (!confirm(T(`Remove "${r}" from the list?`, `להסיר את "${r}" מהרשימה?`))) return; await db.set('roomList', (await roomList()).filter((y) => y !== r)); fillRoomList(); };
+    x.onclick = async (e) => { e.stopPropagation(); if (!confirm(T(`Remove "${r}" from the list?`, `להסיר את "${r}" מהרשימה?`))) return; await db.set('roomList', (await roomList()).filter((y) => y !== r)); fillRoomMenu(input, ul, onPick, current); };
     li.appendChild(x);
-    li.onclick = () => pickRoom(r);
-    li.onkeydown = (e) => { if (e.key === 'Enter') pickRoom(r); };
+    li.onclick = () => onPick(r);
+    li.onkeydown = (e) => { if (e.key === 'Enter') onPick(r); };
     ul.appendChild(li);
   }
   ul.hidden = false;
 }
+const fillRoomList = () => fillRoomMenu($('roomInput'), $('roomList'), pickRoom, roomSel);
 function pickRoom(v) { roomSel = v; $('roomInput').value = v; $('roomList').hidden = true; }
 $('roomInput').onclick = fillRoomList;
 $('roomInput').onfocus = fillRoomList;
 $('roomInput').oninput = () => { roomSel = $('roomInput').value.trim(); }; // typed: only for this mezuzah, not added to the list
 $('roomInput').onkeydown = (e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); $('roomList').hidden = true; } };
-document.addEventListener('pointerdown', (e) => { if (!$('roomList').hidden && !e.target.closest('.room-pick')) $('roomList').hidden = true; });
+// "which mezuzah of the customer": the same list of doors / rooms. A room chosen that the customer already has selects
+// that mezuzah; any other (chosen or typed) becomes his new mezuzah when the photo is taken – typed ones are not added
+// to the list.
+function itemTyped() {
+  state.target = null; $('roomBox').hidden = true;
+  for (const x of $('itemPick').children) x.classList.remove('sel');
+}
+function pickItemRoom(v) {
+  $('newItemName').value = v; $('newItemList').hidden = true;
+  const li = [...$('itemPick').children].find((x) => x.dataset.name === v);
+  if (li) li.click(); else itemTyped();
+}
+const fillItemRooms = () => fillRoomMenu($('newItemName'), $('newItemList'), pickItemRoom, $('newItemName').value.trim());
+$('newItemName').onclick = fillItemRooms;
+$('newItemName').onfocus = fillItemRooms;
+$('newItemName').oninput = itemTyped;
+$('newItemName').onkeydown = (e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); $('newItemList').hidden = true; } };
+document.addEventListener('pointerdown', (e) => {
+  for (const ul of document.querySelectorAll('.room-list:not([hidden])')) if (!ul.parentElement.contains(e.target)) ul.hidden = true;
+});
 async function saveRoomBox() {
   const t = state.target;
   if (!setts.room || !t || !t.item) return;
@@ -3243,6 +3311,39 @@ function blackPicture(img) {
     return sum / (64 * 64 * 3) < 8;
   } catch { return false; }
 }
+// ---------- the raw scan: kept, so the klaf can be cut out of it again later ----------
+const RAW_KEEP = 10; // the last 10 scans (a scan at 1200 dpi is a few MB)
+async function keepRawScan(uid, img) {
+  try {
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    c.getContext('2d').drawImage(img, 0, 0);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92));
+    c.width = c.height = 0;
+    if (!blob || blob.size < 1000) return;
+    await db.set(`raw:${uid}`, blob);
+    const list = ((await db.get('rawScans')) || []).filter((u) => u !== uid);
+    list.push(uid);
+    while (list.length > RAW_KEEP) await db.del('kv', `raw:${list.shift()}`);
+    await db.set('rawScans', list);
+    if (state.lastScan && state.lastScan.uid === uid && !$('report').hidden) $('recropBtn').hidden = false;
+  } catch { /* not kept: the check itself is saved */ }
+}
+async function showRecrop() {
+  const uid = state.lastScan && state.lastScan.uid;
+  $('recropBtn').hidden = true;
+  if (uid && ((await db.get('rawScans')) || []).includes(uid)) $('recropBtn').hidden = false;
+}
+$('recropBtn').onclick = async () => {
+  const sc = state.lastScan; if (!sc) return;
+  const blob = await db.get(`raw:${sc.uid}`);
+  if (!blob) { $('recropBtn').hidden = true; return; }
+  let img;
+  try { img = await createImageBitmap(blob); } catch { alert(T('The raw scan could not be opened.', 'לא ניתן לפתוח את הסריקה המקורית.')); return; }
+  // a new check of the same mezuzah, from the scan as it came from the scanner: the frame page shows all of it
+  state.mode = 'check'; partsReset();
+  state.rawScan = img;
+  process(img);
+};
 async function resumeCheck(oc, scan) {
   show('busy', false); $('busyMsg').textContent = T('Opening the check…', 'פותח את הבדיקה…');
   try {
@@ -3748,7 +3849,7 @@ async function showWeak(box) {
   for (const x of list.slice(0, 8)) { const li = document.createElement('li'); li.textContent = `${x.L} – ${x.why.join(' · ')}`; ul.appendChild(li); }
   box.appendChild(ul);
   const p = document.createElement('div'); p.className = 'small';
-  p.textContent = T('To teach me: photograph more mezuzot ("Learn from a mezuzah"), confirm letters in "Review unsure letters", and explain your answers on places with these letters.', 'כדי ללמד אותי: צלם עוד מזוזות ("למידה ממזוזה"), אשר אותיות ב"אותיות לבדיקה", והסבר את התשובות שלך על מקומות עם האותיות האלה.');
+  p.textContent = T('To teach me: photograph more mezuzot ("Learn from a mezuzah" in Settings), confirm letters in "Review unsure letters", and explain your answers on places with these letters.', 'כדי ללמד אותי: צלם עוד מזוזות ("לימוד ממזוזה" בהגדרות), אשר אותיות ב"אותיות לבדיקה", והסבר את התשובות שלך על מקומות עם האותיות האלה.');
   box.appendChild(p);
 }
 async function fillRules() {

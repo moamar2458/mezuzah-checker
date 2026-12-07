@@ -18,6 +18,7 @@ export const HE_APP = {
   'Tap to choose, or type a room for this check': 'לחץ לבחירה מהרשימה, או הקלד חדר לבדיקה הזאת',
   'Which mezuzah?': 'איזו מזוזה?',
   'New: e.g. Front door, Kitchen, Bedroom': 'חדשה: למשל דלת כניסה, מטבח, חדר שינה',
+  'Door / room: tap to choose, or type one for this check': 'דלת / חדר: לחץ לבחירה מהרשימה, או הקלד לבדיקה הזאת',
   'Add': 'הוסף',
   '📷 Take the photo': '📷 צלם',
   'Check without a customer': 'בדיקה בלי לקוח',

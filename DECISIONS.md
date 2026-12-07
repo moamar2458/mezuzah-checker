@@ -47,3 +47,11 @@ Everything here can be changed – tell me which ones you want different.
 ## Also changed on the way
 - The PC program now replaces the old `serve.js` (`start-windows.bat` runs it).
 - Each check now also stores a small per-letter record (ink, darkness, a 16×16 fingerprint) – needed for steps 3 and 4.
+
+## 1.0.22 – Scanner speed (measured on the HP 5200 by USB)
+| Decision | Why |
+|---|---|
+| Quick look at 75 dpi (grey, ~5 s), then only the klaf's rectangle at the chosen quality | The head moves slowly at high quality: ~0.25 s per mm at 600 dpi, ~1 s per mm at 1200 dpi; width does not matter. Whole glass at 1200 dpi = ~275 s; the klaf alone (123 mm) = ~126 s; at 600 dpi = ~40 s |
+| The klaf is found on the quick look by its **block of writing** (+12 mm around) | The old finder looked for the klaf's edge and missed it under the glass plate, so the app scanned the whole glass at 1200 dpi |
+| If the rectangle came back a different shape, it is kept – the whole glass is never scanned again on top | That second scan was another 4 minutes |
+| The raw scan (before cutting) of the last 10 scans is kept; "✂ Cut the klaf again from the raw scan" in the report | So a wrong cut can be redone without scanning again |

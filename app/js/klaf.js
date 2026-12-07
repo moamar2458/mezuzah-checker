@@ -404,3 +404,64 @@ export function warpQuad(rgba, w, h, quad, maxSide = 3200, opt = {}) {
   }
   return { rgba: out, w: ow, h: oh, gray, scale: s };
 }
+
+/**
+ * Where the writing is, on a quick low-resolution look at the whole scanner glass: the biggest dense block of ink.
+ * It does not need the edge of the klaf, so it also works under a glass plate, on a white or a cream klaf, with the
+ * lid closed (white around) or open (black around). Lines (the edge of a glass plate, of the lid) are thin and are
+ * not a block. rgba: the picture (w × h); pxPerMm: its pixels per millimetre.
+ * Returns { x0, y0, x1, y1 } in pixels, or null.
+ */
+export function textBlock(rgba, w, h, pxPerMm) {
+  const n = w * h, g = new Float32Array(n);
+  for (let i = 0; i < n; i++) g[i] = rgba[i * 4] * 0.3 + rgba[i * 4 + 1] * 0.59 + rgba[i * 4 + 2] * 0.11;
+  // the local brightness (about 6 mm around): ink is clearly darker than the klaf right around it
+  const W1 = w + 1, sum = new Float64Array(W1 * (h + 1));
+  for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += g[y * w + x]; sum[(y + 1) * W1 + x + 1] = sum[y * W1 + x + 1] + row; } }
+  const r = Math.max(3, Math.round(6 * pxPerMm));
+  const cell = Math.max(2, Math.round(2.5 * pxPerMm)); // a cell of about 2.5 mm
+  const cw = Math.ceil(w / cell), ch = Math.ceil(h / cell), dark = new Uint16Array(cw * ch);
+  const edge = Math.round(2 * pxPerMm); // the dark rim of the glass itself
+  for (let y = edge; y < h - edge; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+    for (let x = edge; x < w - edge; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
+      const mean = (sum[y1 * W1 + x1] - sum[y0 * W1 + x1] - sum[y1 * W1 + x0] + sum[y0 * W1 + x0]) / ((y1 - y0) * (x1 - x0));
+      const v = g[y * w + x];
+      if (v < mean * 0.72 && mean - v > 25) dark[((y / cell) | 0) * cw + ((x / cell) | 0)]++;
+    }
+  }
+  const ink = new Uint8Array(cw * ch), need = Math.max(2, cell * cell * 0.06);
+  for (let i = 0; i < ink.length; i++) ink[i] = dark[i] >= need ? 1 : 0;
+  // join the letters of a word, the words of a line and the lines (gaps of a few mm)
+  const grow = 2, near = new Uint8Array(cw * ch);
+  for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+    if (!ink[y * cw + x]) continue;
+    for (let dy = -grow; dy <= grow; dy++) for (let dx = -grow; dx <= grow; dx++) {
+      const yy = y + dy, xx = x + dx;
+      if (yy >= 0 && yy < ch && xx >= 0 && xx < cw) near[yy * cw + xx] = 1;
+    }
+  }
+  const seen = new Int32Array(cw * ch).fill(-1);
+  let best = null;
+  for (let s = 0; s < near.length; s++) {
+    if (!near[s] || seen[s] >= 0) continue;
+    const st = [s]; seen[s] = s;
+    let cnt = 0, bx0 = cw, by0 = ch, bx1 = -1, by1 = -1;
+    while (st.length) {
+      const i = st.pop(), x = i % cw, y = (i / cw) | 0;
+      if (ink[i]) { cnt++; if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
+      for (const j of [i - 1, i + 1, i - cw, i + cw]) {
+        if (j < 0 || j >= near.length || seen[j] >= 0 || !near[j]) continue;
+        if ((j === i - 1 && x === 0) || (j === i + 1 && x === cw - 1)) continue;
+        seen[j] = s; st.push(j);
+      }
+    }
+    if (bx1 < 0) continue;
+    const bw = bx1 - bx0 + 1, bh = by1 - by0 + 1, fill = cnt / (bw * bh);
+    // writing: at least about 2.5 cm each way, and a block (not a thin line)
+    if (bw * cell < 25 * pxPerMm || bh * cell < 25 * pxPerMm || fill < 0.2) continue;
+    if (!best || cnt > best.cnt) best = { cnt, x0: bx0 * cell, y0: by0 * cell, x1: Math.min(w, (bx1 + 1) * cell), y1: Math.min(h, (by1 + 1) * cell) };
+  }
+  return best && { x0: best.x0, y0: best.y0, x1: best.x1, y1: best.y1 };
+}

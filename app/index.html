@@ -46,13 +46,8 @@
     <div id="backupNote" class="note warn" hidden></div>
     <button class="hero" id="checkBtn" type="button"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3v12H4z"/><circle cx="12" cy="13" r="4"/></svg><span><b>בדיקת מזוזה</b><small>צילום, סריקה או קובץ</small></span></button>
     <div class="tiles">
-      <button class="tile" data-go="library" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z"/></svg><span class="t-title">ספרייה ובינה</span><span class="t-sub">אותיות וכללים</span></button>
       <button class="tile" data-go="jobs" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg><span class="t-title">עבודות <span id="jobCount" class="badge" hidden>0</span></span><span class="t-sub">מזוזות שאצלי</span></button>
       <button class="tile" data-go="customers" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/></svg><span class="t-title">לקוחות ותזכורות <span id="dueCount" class="badge" hidden>0</span></span><span class="t-sub">כרטיסים ומועדים</span></button>
-      <button class="tile" data-go="review" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span class="t-title">אותיות לבדיקה <span id="reviewCount" class="badge">0</span></span><span class="t-sub">אותיות שהבינה לא בטוחה בהן</span></button>
-      <button class="tile" id="learnBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/></svg><span class="t-title">ללמד ממזוזה</span><span class="t-sub">מזוזה כשרה מלמדת אותיות</span></button>
-      <button class="tile" data-go="history" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="t-title">היסטוריה</span><span class="t-sub">כל הבדיקות</span></button>
-      <button class="tile" data-go="reference" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 4h11a2 2 0 0 1 2 2v12a2 2 0 0 0 2 2H8a2 2 0 0 1-2-2z"/><path d="M6 4a2 2 0 0 0-2 2v2h2M9 9h7M9 13h7"/></svg><span class="t-title">נוסח המזוזה</span><span class="t-sub">הנוסח שמשווים אליו</span></button>
       <button class="tile" id="askCustBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M10 9.5a2 2 0 1 1 2.5 1.9V12M12 14h.01"/></svg><span class="t-title">שאל על לקוח</span><span class="t-sub">Qwen עונה מתוך הבדיקות</span></button>
     </div>
     <div id="aiDailyBox" class="note" hidden></div>
@@ -76,7 +71,7 @@
     <div id="itemBox" hidden>
       <h2 id="itemTitle">Which mezuzah?</h2>
       <ul id="itemPick" class="pick-list"></ul>
-      <div class="row"><input id="newItemName" class="grow" placeholder="New: e.g. Front door, Kitchen, Bedroom" autocomplete="off"><button id="newItemBtn">Add</button></div>
+      <div class="row"><div class="room-pick item-pick"><input id="newItemName" class="grow" placeholder="Door / room: tap to choose, or type one for this check" autocomplete="off"><ul id="newItemList" class="room-list" hidden></ul></div><button id="newItemBtn">Add</button></div>
     </div>
     <div id="roomBox" class="room-box" hidden>
       <b data-he="מאיזו דלת / חדר?">Which door / room?</b>
@@ -93,16 +88,14 @@
   <section id="kind" class="screen" hidden>
     <p id="kindFor" class="small kind-for"></p>
     <h2 class="kind-head" data-he="בדיקת מזוזה – בחר איך">Mezuzah check – choose how</h2>
-    <div id="kindSrc" class="kind-src">
-      <button id="kindScan" class="big" type="button" data-he="🖨 סורק">🖨 Scanner</button>
-      <label class="big file-btn"><span data-he="⬆ העלאת קובץ">⬆ Upload a file</span><input id="kindFile" type="file" accept="image/*,application/pdf,.pdf,.heic,.heif,.tif,.tiff,.bmp,.gif,.webp" hidden></label>
-      <button id="kindPhoto" class="big primary" type="button" data-he="📷 צילום במצלמה">📷 Take a photo with the camera</button>
-      <label id="kindCamBtn" class="big file-btn" hidden><span data-he="📸 מצלמת הטלפון">📸 The phone's camera</span><input id="kindCam" type="file" accept="image/*" capture="environment" hidden></label>
-    </div>
-    <div class="tiles kind-tiles">
-      <button class="tile" id="partsHomeBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="1"/><path d="M5 9h14M5 15h14" stroke-dasharray="2 2"/></svg><span class="t-title" data-he="צילום בחלקים">Photograph in parts</span><span class="t-sub" data-he="3–4 תמונות שמתחברות לאחת">3–4 photos joined into one</span></button>
-      <button class="tile" id="spotFixBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5M11 8v6M8 11h6"/></svg><span class="t-title" data-he="בדיקה נקודתית">Spot check</span><span class="t-sub" data-he="לפני ואחרי תיקון">Before and after a fix</span></button>
-      <button class="tile" id="lightBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg><span class="t-title" data-he="בדיקה מול האור">Light-through check</span><span class="t-sub" data-he="חורים וסדקים">Holes and cracks</span></button>
+    <div id="kindSrc" class="kind-src kind-grid">
+      <button id="kindScan" class="kind-opt" type="button"><span class="k-ic" aria-hidden="true">🖨</span><span class="t-title" data-he="סורק">Scanner</span><span class="t-sub" data-he="סריקה מהסורק">From the scanner</span></button>
+      <label class="kind-opt file-btn"><span class="k-ic" aria-hidden="true">⬆</span><span class="t-title" data-he="העלאת קובץ">Upload a file</span><span class="t-sub" data-he="תמונה או PDF">A picture or a PDF</span><input id="kindFile" type="file" accept="image/*,application/pdf,.pdf,.heic,.heif,.tif,.tiff,.bmp,.gif,.webp" hidden></label>
+      <button id="kindPhoto" class="kind-opt primary" type="button"><span class="k-ic" aria-hidden="true">📷</span><span class="t-title" data-he="צילום במצלמה">Take a photo with the camera</span><span class="t-sub" data-he="תמונה אחת">One photo</span></button>
+      <label id="kindCamBtn" class="kind-opt file-btn" hidden><span class="k-ic" aria-hidden="true">📸</span><span class="t-title" data-he="מצלמת הטלפון">The phone's camera</span><span class="t-sub" data-he="באיכות מלאה">Full quality</span><input id="kindCam" type="file" accept="image/*" capture="environment" hidden></label>
+      <button class="kind-opt" id="partsHomeBtn" type="button"><span class="k-ic" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5" y="3" width="14" height="18" rx="1"/><path d="M5 9h14M5 15h14" stroke-dasharray="2 2"/></svg></span><span class="t-title" data-he="צילום בחלקים">Photograph in parts</span><span class="t-sub" data-he="3–4 תמונות שמתחברות לאחת">3–4 photos joined into one</span></button>
+      <button class="kind-opt" id="spotFixBtn" type="button"><span class="k-ic" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5M11 8v6M8 11h6"/></svg></span><span class="t-title" data-he="בדיקה נקודתית">Spot check</span><span class="t-sub" data-he="לפני ואחרי תיקון">Before and after a fix</span></button>
+      <button class="kind-opt" id="lightBtn" type="button"><span class="k-ic" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg></span><span class="t-title" data-he="בדיקה מול האור">Light-through check</span><span class="t-sub" data-he="חורים וסדקים">Holes and cracks</span></button>
     </div>
   </section>
 
@@ -296,6 +289,7 @@
   <section id="report" class="screen" hidden>
     <div id="forLine" class="for-line"></div>
     <button id="cmpBtn" class="big" hidden></button>
+    <button id="recropBtn" class="big" type="button" hidden data-he="✂ חיתוך מחדש מהסריקה המקורית">✂ Cut the klaf again from the raw scan</button>
     <div class="report-bars">
       <button id="certBtn" class="big" type="button">📜 Result &amp; certificate</button>
       <button id="custBar" class="big cust-bar" type="button"></button>
@@ -334,10 +328,6 @@
   <!-- BIG ZOOM OF ONE MARKED PLACE (opens when a mark on the report picture is tapped) -->
   <div id="spotBox" class="spot-box" hidden role="dialog" aria-modal="true" aria-labelledby="spotTitle">
     <div class="spot-card">
-      <div class="spot-view">
-        <canvas id="spotCanvas" class="spot-canvas" width="720" height="720"></canvas>
-      </div>
-      <div class="spot-side">
       <div class="spot-top">
         <b id="spotTitle"></b>
         <span class="spot-top-btns">
@@ -348,6 +338,7 @@
       <div id="spotWhy" class="spot-why"></div>
       <div id="spotSrc" class="spot-src no-finals" hidden></div>
       <div id="spotOk" class="spot-ok" hidden></div>
+      <canvas id="spotCanvas" class="spot-canvas" width="720" height="720"></canvas>
       <div class="spot-row">
         <button id="spotMarks" class="primary spot-marks" type="button"></button>
       </div>
@@ -366,7 +357,6 @@
         <button id="spotNext" type="button" data-he="המקום הבא ←">Next place →</button>
       </div>
       <button id="spotClose2" class="big" type="button" data-he="סגור וחזור לדוח">Close and back to the report</button>
-      </div>
     </div>
   </div>
 
@@ -499,6 +489,13 @@
   <!-- SETTINGS -->
   <section id="settings" class="screen" hidden>
     <h2>Settings</h2>
+    <div class="tiles settings-tiles">
+        <button class="tile" id="learnBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/></svg><span class="t-title">לימוד ממזוזה</span><span class="t-sub">האפליקציה לומדת אותיות ממזוזה כשרה</span></button>
+        <button class="tile" data-go="reference" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 4h11a2 2 0 0 1 2 2v12a2 2 0 0 0 2 2H8a2 2 0 0 1-2-2z"/><path d="M6 4a2 2 0 0 0-2 2v2h2M9 9h7M9 13h7"/></svg><span class="t-title">נוסח המזוזה</span><span class="t-sub">הנוסח שמשווים אליו</span></button>
+        <button class="tile" data-go="history" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="t-title">היסטוריה</span><span class="t-sub">כל הבדיקות</span></button>
+        <button class="tile" data-go="library" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z"/></svg><span class="t-title">ספרייה ובינה</span><span class="t-sub">אותיות וכללים</span></button>
+        <button class="tile" data-go="review" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span class="t-title">אותיות לבדיקה <span id="reviewCount" class="badge">0</span></span><span class="t-sub">אותיות שהבינה לא בטוחה בהן</span></button>
+    </div>
     <label>Crack check sensitivity: <b id="sensLbl"></b>
       <input type="range" id="sens" min="0.1" max="0.45" step="0.05"></label>
     <p class="small">Higher = more spots marked (more false alarms). Lower = only clear cracks.</p>
