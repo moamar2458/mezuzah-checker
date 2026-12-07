@@ -7,6 +7,11 @@ export const SOFER = 'אתה עוזר לסופר סת״ם שבודק מזוזו�
   'בקיצורים כתוב ״ ולא ".';
 export const KNOWN = 'את האות במקום הזה קובעת האפליקציה לפי נוסח המזוזה – אל תנחש איזו אות זו ואל תאמר שזו אות אחרת. ' +
   'תפקידך: לשפוט רק את הצורה של האות הזאת לפי הכללים של הסופר, ולהסביר.';
+/** In a mezuzah there are only the 27 Hebrew letter shapes – never digits or Latin letters. */
+export const ONLY_HEBREW = 'במזוזה יש רק אותיות עבריות בכתב סת״ם (27 צורות: א עד ת והסופיות ך ם ן ף ץ). אין בה ספרות ואין אותיות לועזיות – ' +
+  'לעולם אל תשווה צורה לספרה (כמו 4 או 7) או לאות לועזית, ואל תכתוב שהצורה היא ספרה.';
+/** Did Qwen compare a shape to a digit or a Latin letter ("הצורה היא 4", "דומה ל־7", "looks like a b")? */
+export const notHebrewShape = (t) => /(היא|הוא|דומה|דומות|כמו|נראית?|נראה|כצורת|צורת|ל[־-]?)\s*["״'׳«]?\s*([0-9]|[A-Za-z])(?![A-Za-z]{2})/.test(String(t || '')) || /\b(digit|number|letter [A-Za-z])\b/i.test(String(t || ''));
 export const q = (t) => String(t || '').replace(/([א-ת])["“”]([א-ת])/g, '$1״$2').replace(/"/g, '״');
 export const rulesText = (rules, max = 12) => (rules || []).slice(-max).map((r, i) => `${i + 1}. ${r.letters && r.letters.length ? `(אות ${r.letters.join(', ')}) ` : ''}${q(r.rule)} [${r.verdict === 'kosher' ? 'כשר' : r.verdict === 'mehudar' ? 'הידור' : r.verdict === 'style' ? 'כתב' : 'פסול'}]`).join('\n');
 const src = (h) => `${h.title}, ${String(h.label || '').replace(/ · /g, ', ')}`;
@@ -20,7 +25,7 @@ export function spotQuestion({ letter, word, line, seen, note, kindHe, rules, ba
   const lv = `level = 3 אם זה עלול לפסול, 2 אם לא ברור, 1 אם קל או עניין של יופי (בדרך כלל לחשד כזה: ${base}).`;
   if (!halachot || !halachot.length) {
     return {
-      system: `${SOFER}\n${KNOWN}`, max: 60,
+      system: `${SOFER}\n${KNOWN}\n${ONLY_HEBREW}`, max: 60,
       schema: { type: 'object', properties: { why: { type: 'string' }, level: { type: 'integer', enum: [1, 2, 3] } }, required: ['why', 'level'] },
       text: where + own + 'why = משפט אחד קצר (עד 10 מילים) במילים שלך: מה רואים בתמונה במקום החשוד עצמו – באיזה חלק של האות, ומה קורה שם. ' + lv,
     };
@@ -29,7 +34,7 @@ export function spotQuestion({ letter, word, line, seen, note, kindHe, rules, ba
   // Qwen writes only what it sees and which halacha fits; the app writes the question itself (a small model, given
   // the halachot, tends to write only "is it a problem?" and forget to say what it sees)
   return {
-    system: `${SOFER}\n${KNOWN}`, max: 80,
+    system: `${SOFER}\n${KNOWN}\n${ONLY_HEBREW}`, max: 80,
     schema: { type: 'object', properties: { seen: { type: 'string' }, src: { type: 'integer' }, level: { type: 'integer', enum: [1, 2, 3] } }, required: ['seen', 'src', 'level'] },
     text: where + (like && like.length ? `לפי הספרים, ${letter} עלולה להידמות ל: ${like.join(', ')}.\n` : '') +
       `הלכות מהספרים על אות כזאת ועל חשד כזה:\n${list}\n` + own +
@@ -48,7 +53,8 @@ export function shortHalacha(text, n = 14) {
 export function readSpotAnswer(r, halachot = []) {
   const n = Number(r && r.src) || 0;
   const halacha = n >= 1 && n <= halachot.length ? halachot[n - 1] : null;
-  const seen = String((r && (r.seen ?? r.why)) || '').trim().replace(/[.。]+$/, '').slice(0, 160);
+  let seen = String((r && (r.seen ?? r.why)) || '').trim().replace(/[.。]+$/, '').slice(0, 160);
+  if (notHebrewShape(seen)) seen = ''; // compared to a digit or a Latin letter: not said (a mezuzah has only Hebrew letters)
   return {
     // level 1 = Qwen thinks the place is fine: then it asks the sofer to confirm, instead of raising a problem
     why: halacha ? `${seen}. ${halacha.title} כותב: «${shortHalacha(halacha.text)}» – ${r && r.level === 1 ? 'נראה שאין כאן בעיה. תאשר?' : 'האם זו בעיה כאן?'}` : seen,

@@ -103,6 +103,53 @@ function order(q) {
 }
 
 /**
+ * A sheet inside a sheet: on a scanner with a glass plate on the klaf, the lid cannot close – the bright "sheet" found
+ * is the glass, and the klaf lies inside it (brighter or darker than the glass, with glass all around it).
+ * Returns the pixels of the inner sheet, or null when there is none (a klaf on a table, a klaf that fills the picture).
+ */
+function innerSheet(closed, parent, depth = 0) {
+  const { w: W, h: H, d } = closed;
+  const inP = new Uint8Array(W * H); for (const p of parent) inP[p] = 1;
+  const vals = new Float32Array(parent.length); parent.forEach((p, i) => { vals[i] = d[p]; });
+  const t = otsu(vals);
+  let lo = 0, hi = 0, nlo = 0, nhi = 0;
+  for (const v of vals) if (v > t) { hi += v; nhi++; } else { lo += v; nlo++; }
+  if (!nlo || !nhi || hi / nhi - lo / nlo < 12) return null; // one even sheet
+  const cls = new Uint8Array(W * H); for (const p of parent) cls[p] = d[p] > t ? 2 : 1;
+  const lab = new Int32Array(W * H);
+  const cand = []; let core = null; // core: almost all of the outer sheet (its dark edge peeled off) – look inside it again
+  for (const s of parent) {
+    if (lab[s]) continue;
+    const c = cls[s], stack = [s], px = []; lab[s] = s + 1;
+    let border = false;
+    while (stack.length) {
+      const q = stack.pop(); px.push(q);
+      const x = q % W, y = (q / W) | 0;
+      for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) { border = true; continue; }
+        const n = ny * W + nx;
+        if (!inP[n]) { border = true; continue; } // touches the edge of the outer sheet: that is the glass, not the klaf
+        if (!lab[n] && cls[n] === c) { lab[n] = s + 1; stack.push(n); }
+      }
+    }
+    if (px.length > parent.length * 0.92) { if (!core || px.length > core.length) core = px; continue; }
+    if (border || px.length < parent.length * 0.15) continue;
+    cand.push(px);
+  }
+  // the biggest part that is a real sheet: it fills its outline (the glass around the klaf is a ring; stains are no sheet)
+  cand.sort((a, b) => b.length - a.length);
+  for (const px of cand) {
+    const left = new Int32Array(H).fill(-1), right = new Int32Array(H).fill(-1);
+    for (const p of px) { const x = p % W, y = (p / W) | 0; if (left[y] < 0 || x < left[y]) left[y] = x; if (x > right[y]) right[y] = x; }
+    const pts = []; for (let y = 0; y < H; y++) if (left[y] >= 0) pts.push([left[y], y], [right[y] + 1, y], [left[y], y + 1], [right[y] + 1, y + 1]);
+    const hl = hull(pts), hA = polyArea(hl);
+    if (px.length >= hA * 0.85 && polyArea(fourCorners(hl)) >= hA * 0.9) { px.dark = cls[px[0]] === 1; return px; } // dark: the klaf is darker than the glass
+  }
+  // glass with a darker edge or shadow: peel the edge and look again (a few layers at most)
+  return core && depth < 3 ? innerSheet(closed, core, depth + 1) : null;
+}
+
+/**
  * Find the klaf: the large bright sheet in the picture (the letters are erased first, so the sheet is one even area).
  * Returns { quad: [[x,y] ×4] (top-left, top-right, bottom-right, bottom-left, in picture pixels), full, cover } or null.
  * full = the klaf fills the whole picture (or cannot be told apart from what is around it).
@@ -140,6 +187,9 @@ export function findKlaf(rgba, w, h, side = 240, fine = 900) {
     if (!best || score > best.score) best = { px, score, edge };
   }
   if (!best || best.px.length < N * 0.06) return null;
+  // a klaf under a glass plate: the bright sheet is the glass – the klaf is the sheet inside it
+  const inner = innerSheet(closed, best.px);
+  if (inner) best = { px: inner, score: best.score, edge: 0, glass: true, dark: !!inner.dark };
   // its outline (row ends are enough for a convex outline)
   const left = new Int32Array(H).fill(-1), right = new Int32Array(H).fill(-1);
   for (const p of best.px) { const x = p % W, y = (p / W) | 0; if (left[y] < 0 || x < left[y]) left[y] = x; if (x > right[y]) right[y] = x; }
@@ -154,9 +204,9 @@ export function findKlaf(rgba, w, h, side = 240, fine = 900) {
   const rough = q4.map(([x, y]) => [x * sm.sx, y * sm.sy]);
   // the rough corners come from a small picture: find the real edges of the klaf on a bigger one
   let quad = rough;
-  try { quad = refineEdges(rgba, w, h, rough, fine) || rough; } catch { /* keep the rough corners */ }
+  try { quad = refineEdges(rgba, w, h, rough, fine, !!best.glass, !!best.dark) || rough; } catch { /* keep the rough corners */ }
   quad = quad.map(([x, y]) => [Math.min(w, Math.max(0, x)), Math.min(h, Math.max(0, y))]);
-  return { quad, full: false, cover: polyArea(quad) / (w * h), refined: quad !== rough };
+  return { quad, full: false, cover: polyArea(quad) / (w * h), refined: quad !== rough, glass: !!best.glass };
 }
 
 let EXPAND = 0.004; // the frame is put this much (part of the picture size) outside the found edge
@@ -198,7 +248,7 @@ function meet(a, b) {
  * drops most from klaf to background. A straight line is fitted through those places on each side,
  * and the corners are where the lines meet – so a crooked or bumpy outline still gives the true four corners.
  */
-function refineEdges(rgba, w, h, rough, fineSide) {
+function refineEdges(rgba, w, h, rough, fineSide, near = false, dark = false) {
   const fm = smallGray(rgba, w, h, Math.min(Math.max(w, h), fineSide));
   const r = Math.max(2, Math.round(Math.max(fm.w, fm.h) / 150));
   const cl = filter(filter(fm, r, true), r, false); // letters erased, the klaf edge kept
@@ -218,11 +268,26 @@ function refineEdges(rgba, w, h, rough, fineSide) {
       const t = 0.08 + (0.84 * k) / (N - 1);
       const px = A[0] + (B[0] - A[0]) * t, py = A[1] + (B[1] - A[1]) * t;
       let best = 0, bestS = null;
+      const drops = [];
       for (let s = -R; s <= R; s += 0.5) {
         const inn = at(cl, px + nx * (s - 2), py + ny * (s - 2)), out = at(cl, px + nx * (s + 2), py + ny * (s + 2));
+        // the edge of the klaf: brighter inside – or, a cream klaf on bright glass, darker inside
+        drops.push(inn === null || out === null ? null : dark ? out - inn : inn - out);
         if (inn === null || out === null) continue;
-        const drop = inn - out;
+        const drop = dark ? out - inn : inn - out;
         if (drop > best) { best = drop; bestS = s; }
+      }
+      // under a glass plate the glass edge is a stronger edge close by: take the klaf edge nearest the rough line
+      if (near) {
+        let nb = null;
+        drops.forEach((v, j) => {
+          if (v === null || v < 14) return;
+          const prev = drops[j - 1] ?? -Infinity, next = drops[j + 1] ?? -Infinity;
+          if (v < prev || v < next) return; // only the top of an edge
+          const sj = -R + j * 0.5;
+          if (!nb || Math.abs(sj) < Math.abs(nb.s)) nb = { s: sj, v };
+        });
+        if (nb) { best = nb.v; bestS = nb.s; }
       }
       if (bestS !== null && best >= 14) pts.push([px + nx * bestS, py + ny * bestS]);
     }

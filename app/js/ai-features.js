@@ -8,7 +8,7 @@ import { LETTERS } from './reference.js';
 import { HELP_GUIDE } from './help-guide.js';
 // The app and Qwen work as one: the APP knows from the text of the mezuzah which letter must be in each place,
 // and tells Qwen. Qwen never guesses which letter it is – it only judges the shape, by the sofer's rules, and explains.
-import { SOFER, KNOWN, q, rulesText, spotQuestion, readSpotAnswer } from './spot-prompt.js';
+import { SOFER, KNOWN, ONLY_HEBREW, notHebrewShape, q, rulesText, spotQuestion, readSpotAnswer } from './spot-prompt.js';
 /** "By the text, here must be the letter ע, in the word «…», on line 4." (+ what the letter AI sees, when it differs) */
 export function placeText({ letter, word, line, seen }) {
   if (!letter) return '';
@@ -47,19 +47,25 @@ export function askSpot({ image, question, letter, word, line, seen, note, rules
 export async function checkShape({ image, expect, rules }) {
   if (!expect) {
     const r = await ask({
-      system: SOFER, images: [image], max: 40,
+      system: `${SOFER}\n${ONLY_HEBREW}`, images: [image], max: 40,
       schema: { type: 'object', properties: { letter: { type: 'boolean' }, why: { type: 'string' } }, required: ['letter', 'why'] },
       text: 'בתמונה: סימן על הקלף שלא מתאים לשום אות בנוסח המזוזה. אל תנחש איזו אות זו. אמור רק: האם זו אות כתובה (letter=true) או כתם, נקודה או שריטה (letter=false), ו־why במשפט קצר.',
     });
-    return { fits: null, letter: !!r.letter, why: String(r.why || '').trim().slice(0, 120) };
+    const why = String(r.why || '').trim().slice(0, 120);
+    return { fits: null, letter: !!r.letter, why: notHebrewShape(why) ? '' : why };
   }
-  const r = await ask({
-    system: SOFER, images: [image], max: 60,
+  const text = placeText({ letter: expect }) + (rules && rules.length ? `הכללים של הסופר לאות הזאת:\n${rulesText(rules, 6)}\n` : '') +
+    `האם הצורה בתמונה היא ${expect} תקינה (fits=true), או שמשהו בצורה לא מתאים ל־${expect} (fits=false)? ב־why משפט אחד קצר: מה רואים – בחלקי האות (גג, רגל, ראש, בסיס), לא בהשוואה לספרה או לאות לועזית.`;
+  const one = (extra = '') => ask({
+    system: `${SOFER}\n${ONLY_HEBREW}`, images: [image], max: 60,
     schema: { type: 'object', properties: { fits: { type: 'boolean' }, why: { type: 'string' } }, required: ['fits', 'why'] },
-    text: placeText({ letter: expect }) + (rules && rules.length ? `הכללים של הסופר לאות הזאת:\n${rulesText(rules, 6)}\n` : '') +
-      `האם הצורה בתמונה היא ${expect} תקינה (fits=true), או שמשהו בצורה לא מתאים ל־${expect} (fits=false)? ב־why משפט אחד קצר: מה רואים.`,
+    text: text + extra,
   });
-  return { fits: !!r.fits, letter: true, why: String(r.why || '').trim().slice(0, 120) };
+  let r = await one();
+  // it compared the shape to a digit or a Latin letter (it once said "the shape is 4" about a good ב): ask once more
+  if (notHebrewShape(r.why)) r = await one('\nבתשובה הקודמת השווית את הצורה לספרה או לאות לועזית – זה אסור. שפוט רק כאות עברית.');
+  const why = String(r.why || '').trim().slice(0, 120);
+  return { fits: !!r.fits, letter: true, why: notHebrewShape(why) ? '' : why };
 }
 
 /** Item 9 (old, not used any more – Qwen does not guess letters): which letter is this? One of the 27 shapes, or 'none' (not a letter / a bad cut). */

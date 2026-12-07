@@ -58,8 +58,11 @@ button.link { border: 0; background: none; text-decoration: underline; padding: 
 .summary .bad b { color: var(--red); }
 .zoom-bar { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
 .zoom-bar button { width: 40px; padding: 6px; }
-.canvas-wrap { overflow: auto; max-height: 70dvh; border: 1px solid var(--line); border-radius: 8px; background: #000; }
-#reportCanvas { display: block; width: 100%; }
+.canvas-wrap { overflow: hidden; height: 72dvh; border: 1px solid var(--line); border-radius: 8px; background: #000; scrollbar-width: none; }
+.canvas-wrap::-webkit-scrollbar { display: none; }
+.canvas-wrap.zoomed { overflow: auto; } /* zoomed in: moved by dragging or the wheel – still no scrollbars */
+#reportCanvas { display: block; width: 100%; margin: 0 auto; }
+.canvas-wrap:not(.zoomed) { display: flex; align-items: center; justify-content: center; }
 .issues { padding-inline-start: 0; list-style: none; counter-reset: n; }
 .issues li { display: flex; gap: 10px; align-items: flex-start; padding: 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .issues li .num { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--red); color: var(--red); font-weight: 700; display: flex; align-items: center; justify-content: center; font-size: 13px; }
@@ -203,6 +206,24 @@ body.drop-on #camera { outline: 4px dashed var(--primary); outline-offset: -8px;
 .spot-x { font-size: 18px; font-weight: bold; padding: 10px 14px; min-height: 44px; }
 .spot-why { font-weight: bold; color: #c00; }
 .spot-canvas { width: 100%; aspect-ratio: 1; height: auto; border-radius: 8px; background: #ddd; touch-action: none; display: block; }
+/* the big zoom fits the screen, no scrolling: the picture as big as the height allows, the texts and buttons beside it
+   (on a narrow screen: under it) */
+.spot-box { align-items: center; overflow: hidden; }
+.spot-card { max-width: none; width: auto; max-height: calc(100dvh - 16px); min-height: 0; }
+.spot-view { display: flex; justify-content: center; align-items: center; min-height: 0; flex: 1 1 auto; }
+.spot-view .spot-canvas { width: auto; height: 100%; max-width: 100%; max-height: 100%; aspect-ratio: 1; }
+.spot-side { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; }
+@media (min-width: 760px) and (min-aspect-ratio: 1/1) {
+  .spot-card { flex-direction: row; align-items: stretch; height: calc(100dvh - 24px); width: min(100%, calc(100dvh - 24px - 20px + 380px)); }
+  .spot-view { flex: 0 1 auto; aspect-ratio: 1; height: 100%; max-width: calc(100% - 380px); }
+  .spot-view .spot-canvas { width: 100%; height: 100%; }
+  .spot-side { width: 360px; flex: none; justify-content: flex-start; }
+}
+@media not ((min-width: 760px) and (min-aspect-ratio: 1/1)) {
+  .spot-card { height: calc(100dvh - 16px); width: 100%; max-width: 760px; }
+  .spot-view { flex: 1 1 0; }
+  .spot-side { flex: none; max-height: 52%; }
+}
 .spot-row { display: flex; gap: 8px; align-items: center; justify-content: center; }
 .spot-row > button { flex: 1; min-height: 46px; font-size: 17px; }
 .spot-row.small-row > button { flex: 0 0 56px; font-size: 24px; }
@@ -469,7 +490,7 @@ details summary { cursor: pointer; font-weight: 700; padding: 8px 0; }
 .parts-strip figcaption { position: absolute; top: 2px; right: 4px; background: var(--primary); color: var(--primary-ink); font-weight: 700; font-size: 12px; border-radius: 3px; padding: 0 6px; }
 .parts-strip figure.bad { border-color: var(--red); box-shadow: 0 0 0 2px var(--red); }
 .parts-joined { width: 100%; display: block; border: 2px solid var(--edge); border-radius: 3px; background: var(--paper); }
-.parts-joined-wrap { position: relative; max-height: 60vh; overflow: auto; }
+.parts-joined-wrap { position: relative; max-height: 60vh; overflow: hidden; }
 .parts-bar { position: absolute; top: 46px; left: 50%; transform: translateX(-50%); background: var(--primary); color: var(--primary-ink); padding: 4px 12px; border-radius: 3px; font-weight: 700; font-size: 14px; }
 .parts-ghost { position: absolute; left: 0; right: 0; top: 0; height: 16%; opacity: .35; pointer-events: none; object-fit: cover; object-position: bottom; width: 100%; }
 #partsShootBtn.on { background: var(--primary); color: var(--primary-ink); }
@@ -549,7 +570,9 @@ canvas.pz-drag, img.pz-drag { cursor: grabbing; user-select: none; }
 /* 1.0.11: "which check" page; "check without a customer" first on the "who" page */
 .who-skip { width: 100%; font-size: 19px; padding: 16px; margin: 4px 0 14px; font-weight: 700; }
 .kind-for { margin: 0 0 8px; }
-.kind-src { display: grid; gap: 10px; margin: -4px 0 16px; }
+.kind-src { display: grid; gap: 10px; margin: 0 0 16px; }
+.kind-head { margin: 4px 0 10px; font-size: 22px; }
+@media (min-width: 700px) { .kind-src { grid-template-columns: repeat(3, 1fr); } .kind-src > [hidden] { display: none; } }
 .kind-src .big, .kind-src .file-btn { width: 100%; margin: 0; text-align: center; }
 .kind-src[hidden] { display: none; }
 .who-skip, .kind-src .big, .kind-src .file-btn { text-align: center; justify-content: center; }
@@ -603,3 +626,21 @@ header { position: sticky; }
 /* 1.0.13 – a long name in a chooser never makes the page wider than the screen */
 select { max-width: 100%; }
 .field select { width: 100%; }
+.hdr-btn:disabled { opacity: .35; cursor: default; }
+
+/* every picture fits whole at first – no scrollbars (the wheel zooms, dragging moves it when zoomed) */
+.parts-joined-wrap canvas, .parts-joined { display: block; max-width: 100%; max-height: 60vh; width: auto !important; height: auto; margin: 0 auto; }
+.zoom-box { align-items: center; }
+#zoomCanvas { width: min(100%, calc(100dvh - 320px)); min-width: min(100%, 240px); margin: 0 auto; }
+
+/* scanning: a moving scanner, so a minute of waiting does not look stuck */
+.scan-anim { display: flex; align-items: center; gap: 14px; justify-content: center; margin: 10px 0; color: var(--ink, #222); }
+.scan-anim[hidden] { display: none; }
+.scan-anim .scan-light { fill: #4dabf7; animation: scan-sweep 1.8s ease-in-out infinite alternate; }
+@keyframes scan-sweep { from { transform: translateX(0); } to { transform: translateX(82px); } }
+@media (prefers-reduced-motion: reduce) { .scan-anim .scan-light { animation: scan-pulse 1.4s ease-in-out infinite; } @keyframes scan-pulse { 50% { opacity: .2; } } }
+.review-ai-fix { display: flex; flex-direction: column; gap: 6px; }
+.review-ai-fix[hidden] { display: none; }
+.review-ai-fix input { width: 100%; }
+.home-undo { display: inline-flex; gap: 6px; margin-inline-start: auto; }
+.home-undo + .gear { margin-inline-start: 8px; }

@@ -16,8 +16,8 @@
   <button id="backBtn" class="icon-btn" hidden aria-label="Back">‹</button>
   <h1 id="title">Mezuzah Checker</h1>
   <button id="homeTop" class="home-top-btn" type="button" data-he="⌂ ראשי">⌂ Home</button>
-  <button id="undoBtn" class="hdr-btn" type="button" hidden data-he="↶" title="ביטול (Ctrl+Z)" aria-label="Undo">↶</button>
-  <button id="redoBtn" class="hdr-btn" type="button" hidden data-he="↷" title="חזרה על הפעולה (Ctrl+Y)" aria-label="Redo">↷</button>
+  <button id="undoBtn" class="hdr-btn" type="button" disabled data-he="↶" title="ביטול (Ctrl+Z)" aria-label="Undo">↶</button>
+  <button id="redoBtn" class="hdr-btn" type="button" disabled data-he="↷" title="חזרה על הפעולה (Ctrl+Y)" aria-label="Redo">↷</button>
   <button id="helpBtn" class="help-btn" type="button" aria-label="Help" title="Help" data-he="?">?</button>
 </header>
 
@@ -28,6 +28,7 @@
     <div class="home-top">
       <span class="bsd">בס״ד</span>
       <span id="homeDate" class="home-date"></span>
+      <span class="home-undo"><button id="homeUndo" class="hdr-btn" type="button" disabled title="ביטול (Ctrl+Z)" aria-label="Undo">↶</button><button id="homeRedo" class="hdr-btn" type="button" disabled title="חזרה על הפעולה (Ctrl+Y)" aria-label="Redo">↷</button></span>
       <button class="gear" data-go="settings" type="button" aria-label="הגדרות" title="הגדרות"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
     </div>
     <div class="home-title">
@@ -91,11 +92,12 @@
   <!-- WHICH CHECK -->
   <section id="kind" class="screen" hidden>
     <p id="kindFor" class="small kind-for"></p>
-    <button class="hero" id="kindCheck" type="button" aria-expanded="false"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3v12H4z"/><circle cx="12" cy="13" r="4"/></svg><span><b data-he="בדיקת מזוזה">Mezuzah check</b><small data-he="סורק, העלאת קובץ או צילום">Scanner, upload a file or take a photo</small></span></button>
-    <div id="kindSrc" class="kind-src" hidden>
+    <h2 class="kind-head" data-he="בדיקת מזוזה – בחר איך">Mezuzah check – choose how</h2>
+    <div id="kindSrc" class="kind-src">
       <button id="kindScan" class="big" type="button" data-he="🖨 סורק">🖨 Scanner</button>
       <label class="big file-btn"><span data-he="⬆ העלאת קובץ">⬆ Upload a file</span><input id="kindFile" type="file" accept="image/*,application/pdf,.pdf,.heic,.heif,.tif,.tiff,.bmp,.gif,.webp" hidden></label>
-      <button id="kindPhoto" class="big primary" type="button" data-he="📷 צילום">📷 Take a photo</button>
+      <button id="kindPhoto" class="big primary" type="button" data-he="📷 צילום במצלמה">📷 Take a photo with the camera</button>
+      <label id="kindCamBtn" class="big file-btn" hidden><span data-he="📸 מצלמת הטלפון">📸 The phone's camera</span><input id="kindCam" type="file" accept="image/*" capture="environment" hidden></label>
     </div>
     <div class="tiles kind-tiles">
       <button class="tile" id="partsHomeBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="1"/><path d="M5 9h14M5 15h14" stroke-dasharray="2 2"/></svg><span class="t-title" data-he="צילום בחלקים">Photograph in parts</span><span class="t-sub" data-he="3–4 תמונות שמתחברות לאחת">3–4 photos joined into one</span></button>
@@ -332,6 +334,10 @@
   <!-- BIG ZOOM OF ONE MARKED PLACE (opens when a mark on the report picture is tapped) -->
   <div id="spotBox" class="spot-box" hidden role="dialog" aria-modal="true" aria-labelledby="spotTitle">
     <div class="spot-card">
+      <div class="spot-view">
+        <canvas id="spotCanvas" class="spot-canvas" width="720" height="720"></canvas>
+      </div>
+      <div class="spot-side">
       <div class="spot-top">
         <b id="spotTitle"></b>
         <span class="spot-top-btns">
@@ -342,7 +348,6 @@
       <div id="spotWhy" class="spot-why"></div>
       <div id="spotSrc" class="spot-src no-finals" hidden></div>
       <div id="spotOk" class="spot-ok" hidden></div>
-      <canvas id="spotCanvas" class="spot-canvas" width="720" height="720"></canvas>
       <div class="spot-row">
         <button id="spotMarks" class="primary spot-marks" type="button"></button>
       </div>
@@ -361,6 +366,7 @@
         <button id="spotNext" type="button" data-he="המקום הבא ←">Next place →</button>
       </div>
       <button id="spotClose2" class="big" type="button" data-he="סגור וחזור לדוח">Close and back to the report</button>
+      </div>
     </div>
   </div>
 
@@ -421,6 +427,11 @@
       <div class="review-head"><button id="reviewZoom" class="zoom-thumb" type="button" aria-label="Open big and mark places"><canvas id="reviewBig" width="144" height="144"></canvas><span class="zoom-ico">🔍</span><span id="reviewMarkN" class="badge" hidden></span></button>
         <div><div>App thinks: <b id="reviewGuess"></b></div>
           <div id="reviewAiRow" class="small" hidden></div>
+          <button id="reviewAiFixBtn" type="button" hidden data-he="✏ תקן את ההערה של Qwen">✏ Correct Qwen's comment</button>
+          <div id="reviewAiFix" class="review-ai-fix" hidden>
+            <input id="reviewAiFixText" dir="rtl" autocomplete="off" placeholder="מה נכון לגבי הצורה הזאת? (למשל: ב תקינה – הגג והבסיס שלמים)">
+            <div class="row wrap"><button id="reviewAiFixOk" class="primary" type="button" data-he="✓ הצורה תקינה – שמור ככלל">✓ The shape is fine – save as a rule</button><button id="reviewAiFixBad" type="button" data-he="✗ הצורה לא תקינה – שמור ככלל">✗ The shape is not fine – save as a rule</button></div>
+          </div>
           <button class="primary" id="reviewAiOk" hidden></button>
           <button class="primary" id="reviewYes">✓ Yes, it is <span id="reviewYesL"></span></button>
           <button id="reviewNot" data-he="✗ לא אות / חיתוך שגוי או תמונה לא ברורה">✗ Not a letter / bad cut / unclear</button>
@@ -578,10 +589,20 @@
       <div class="row wrap"><button id="scanInstall" class="primary" type="button" data-he="⬇ התקן את עוזר הסורק">⬇ Install the scanner helper</button><button id="scanRecheck" type="button" data-he="בדוק חיבור שוב">Check connection again</button></div>
       <p id="scanInstallHelp" class="small" hidden data-he="1. פתח את הטרמינל (Ctrl+Alt+T), הדבק את זה ולחץ Enter: &lt;code dir=&quot;ltr&quot;&gt;bash ~/Downloads/install-ai-ubuntu.sh --scanner&lt;/code&gt; (הוא שואל פעם אחת את הסיסמה של המחשב). 2. חכה עד שכתוב &quot;הכול מוכן&quot;. 3. חזור לכאן ולחץ &quot;בדוק חיבור שוב&quot;.">1. Open the Terminal (Ctrl+Alt+T), paste this and press Enter: <code dir="ltr">bash ~/Downloads/install-ai-ubuntu.sh --scanner</code> (it asks for your computer password once). 2. Wait until it says "All done". 3. Come back here and press "Check connection again".</p>
     </div>
-    <p class="small" data-he="הנח את הקלף ישר על זכוכית הסורק, וכסה אותו בעדינות במכסה. האפליקציה חותכת לבד את השטח הלבן מסביב, ואז ממשיכה לבדיקה.">Lay the klaf flat on the scanner glass and close the lid gently. The app cuts away the white area around it by itself, then goes on to the check.</p>
+    <p class="small" data-he="הנח את הקלף ישר על זכוכית הסורק, וכסה אותו בעדינות במכסה. האפליקציה מוצאת לבד את הקלף (גם תחת לוח זכוכית), מיישרת וחותכת אותו, ואז ממשיכה לבדיקה.">Lay the klaf flat on the scanner glass and close the lid gently. The app finds the klaf by itself (also under a glass plate), straightens and cuts it out, then goes on to the check.</p>
     <label class="field"><span data-he="סורק">Scanner</span> <select id="scanDev"></select></label>
     <label class="field"><span data-he="רזולוציה">Resolution</span> <select id="scanDpi"><option value="300">300 dpi</option><option value="600" selected>600 dpi</option><option value="1200">1200 dpi</option></select></label>
     <div class="row"><button id="scanGo" class="primary" data-he="🖨 סרוק">🖨 Scan</button><button id="scanFind" data-he="חפש סורקים שוב">Look for scanners again</button></div>
+    <div id="scanAnim" class="scan-anim" hidden aria-live="polite">
+      <svg viewBox="0 0 120 70" width="120" height="70" aria-hidden="true">
+        <rect x="6" y="22" width="108" height="40" rx="6" fill="none" stroke="currentColor" stroke-width="3"/>
+        <rect x="14" y="10" width="92" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="3"/>
+        <rect x="16" y="30" width="88" height="24" rx="2" fill="currentColor" opacity=".08"/>
+        <rect class="scan-light" x="16" y="30" width="6" height="24" rx="2"/>
+        <circle cx="100" cy="42" r="3" fill="#2f9e44"/>
+      </svg>
+      <span id="scanAnimTxt" class="small"></span>
+    </div>
     <details id="scanAddrBox"><summary data-he="הסורק לא נמצא? הקלד את הכתובת שלו">Scanner not found? Type its address</summary>
       <p class="small" data-he="את הכתובת (למשל 10.0.0.8) רואים במסך של המדפסת: הגדרות ← רשת ← Wi-Fi, או בדף שהמדפסת מדפיסה.">The address (for example 10.0.0.8) is shown on the printer's screen: Settings → Network → Wi-Fi, or on the page the printer prints.</p>
       <div class="row"><input id="scanAddr" dir="ltr" inputmode="url" placeholder="10.0.0.8" autocomplete="off"><button id="scanAddrGo" type="button" data-he="הוסף">Add</button></div>

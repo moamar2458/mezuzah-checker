@@ -295,7 +295,8 @@ async function makeRule(item) {
   return {
     id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, date: Date.now(),
     rule: (item.kind === 'style' ? `${heQuotes(item.toName)}: ` : '') + String(j.rule).slice(0, 300), lookAt: String(j.lookAt || '').slice(0, 200),
-    letters, kinds: (j.kinds || []).filter((k) => KINDS.includes(k)), verdict: j.verdict || item.verdict || 'style',
+    // the sofer's own answer (kosher / not kosher / mehudar) decides – Qwen once called a "the shape is fine" answer "style"
+    letters, kinds: (j.kinds || []).filter((k) => KINDS.includes(k)), verdict: (item.kind !== 'style' && item.kind !== 'conflict' && item.verdict) || j.verdict || item.verdict || 'style',
     from: { kind: item.kind, why: item.why, letter: item.letter || null, verdict: item.verdict || null, scanUid: item.scanUid || null, style: item.to || null },
     img: item.image || null, // the picture the rule came from (shown when two rules disagree)
     src: item.halacha ? { text: item.halacha.text, title: item.halacha.title, label: item.halacha.label } : null, // the halacha the sofer was asked about

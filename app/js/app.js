@@ -26,7 +26,7 @@ import { FONT_SHAPES } from './fontshapes.js';
 import { suggestLevel, LEVELS } from './level.js';
 import { queueScanUpdate } from './sync.js';
 import { openImageFile, FileProblem } from './fileread.js';
-import { homography } from './klaf.js';
+import { homography, findKlaf } from './klaf.js';
 import { readPixels, pixelMode, pixelHelp } from './pixels.js';
 import { aiStatus, learnFromWords as aiLearn, workQueue, getRules, deleteRule, pendingCount, rulesFor, styleRules, viewPng, aiWarm } from './ai-local.js';
 import { checkShape, joinCheck } from './ai-features.js';
@@ -227,15 +227,25 @@ async function fillCustPick() {
   $('newCustBtn').textContent = T(`+ New customer: ${q}`, `+ לקוח חדש: ${q}`);
 }
 $('custSearch').oninput = () => { whoCust = null; $('itemBox').hidden = true; $('whoGo').hidden = true; fillCustPick(); };
+$('custSearch').addEventListener('keydown', async (e) => {
+  if (e.key !== 'Enter' || e.isComposing) return;
+  e.preventDefault();
+  await fillCustPick(); // the list for exactly what is typed now
+  if (!$('newCustBtn').hidden) { $('newCustBtn').click(); return; } // a new name: the same as pressing "+ New customer"
+  const q = $('custSearch').value.trim(), all = await C.customers();
+  const same = all.find((c) => c.name === q) || (all.filter((c) => c.name.toLowerCase().includes(q.toLowerCase())).length === 1 ? all.find((c) => c.name.toLowerCase().includes(q.toLowerCase())) : null);
+  if (same) pickCustomer(same);
+});
 $('newCustBtn').onclick = async () => {
   const c = await C.saveCustomer({ name: $('custSearch').value });
   await queueRecords([c], []);
   $('custSearch').value = c.name; pickCustomer(c);
 };
 async function pickCustomer(c) {
-  whoCust = c; state.target = null; $('whoGo').hidden = true;
+  whoCust = c; state.target = null;
   await fillCustPick();
   $('itemBox').hidden = false;
+  $('whoGo').hidden = false; // the door / room is optional: the photo can be taken right away
   $('itemTitle').textContent = T(`Which mezuzah of ${c.name}?`, `איזו מזוזה של ${c.name}?`);
   const items = await C.itemsOf(c.uid);
   const ul = $('itemPick'); ul.innerHTML = '';
@@ -248,7 +258,7 @@ async function pickCustomer(c) {
     ul.appendChild(li);
   }
   if (items.length === 1) ul.firstChild.click();
-  if (!items.length) $('newItemName').value = T('Front door', 'דלת כניסה');
+  if (!items.length) $('newItemName').value = '';
 }
 $('newItemBtn').onclick = async () => {
   if (!whoCust || !$('newItemName').value.trim()) return;
@@ -258,7 +268,17 @@ $('newItemBtn').onclick = async () => {
   await pickCustomer(whoCust);
   [...$('itemPick').children].at(-1).click();
 };
-$('whoGo').onclick = async () => { await saveRoomBox(); show('kind'); };
+$('whoGo').onclick = async () => {
+  // no door / room chosen: the mezuzah is kept under the name typed in "new", or just "מזוזה" (a check needs a mezuzah record)
+  if (whoCust && (!state.target || !state.target.item)) {
+    const items = await C.itemsOf(whoCust.uid);
+    const name = $('newItemName').value.trim() || T('Mezuzah', 'מזוזה');
+    let it = items.find((x) => x.name === name);
+    if (!it) { it = await C.saveItem({ customerUid: whoCust.uid, name }); await queueRecords([], [it]); }
+    state.target = { customer: whoCust, item: it };
+  }
+  await saveRoomBox(); show('kind');
+};
 $('whoSkip').onclick = () => { state.target = null; $('roomBox').hidden = true; show('kind'); };
 
 // ---------- which check: a regular check (scanner / file / photo), in parts, a spot check, or against the light ----------
@@ -266,12 +286,13 @@ async function openKind() {
   partsReset();
   const t = state.target;
   $('kindFor').textContent = t ? `${T('For', 'עבור')}: ${t.customer.name}${t.item ? ` – ${t.item.name}` : ''}` : T('Check without a customer', 'בדיקה בלי לקוח');
-  $('kindSrc').hidden = true; $('kindCheck').setAttribute('aria-expanded', 'false');
+  $('kindSrc').hidden = false;
+  $('kindCamBtn').hidden = DESKTOP; // on a phone: its own camera app (full quality); on the PC: the camera button above
   const ss = await getSettings();
   $('kindScan').hidden = !(DESKTOP || (ss.code && ss.scan));
   scanHelperStatus().then((h) => { if (h.ok) $('kindScan').hidden = false; });
 }
-$('kindCheck').onclick = () => { const open = $('kindSrc').hidden; $('kindSrc').hidden = !open; $('kindCheck').setAttribute('aria-expanded', String(open)); };
+$('kindCam').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f && refGate()) { partsReset(); state.mode = 'check'; openFile(f, true); } }; // the phone's own camera app
 $('kindPhoto').onclick = () => { partsReset(); startCapture('check', true); };
 $('kindScan').onclick = () => { if (!refGate()) return; partsReset(); state.mode = 'check'; openScanner(); };
 $('kindFile').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f && refGate()) { partsReset(); state.mode = 'check'; openFile(f, true); } };
@@ -652,9 +673,28 @@ function updatePageBar() {
  * so the letters keep their full detail. Photos without a white border stay as they are.
  */
 async function cropToKlaf(img) {
+  // the klaf's four corners (the same finder as the check: it also finds a klaf under a glass plate)
+  const W = img.width, H = img.height, k = Math.min(1, 1400 / Math.max(W, H));
+  const sw = Math.max(1, Math.round(W * k)), sh = Math.max(1, Math.round(H * k));
+  const sc = document.createElement('canvas'); sc.width = sw; sc.height = sh;
+  const sx = sc.getContext('2d', { willReadFrequently: true }); sx.drawImage(img, 0, 0, sw, sh);
+  const f = findKlaf(await readPixels(sx, 0, 0, sw, sh), sw, sh);
+  if (f && !f.full && f.cover > 0.04 && f.cover < 0.95) {
+    // a scan is flat: turn by the angle of the klaf's edges and cut out its rectangle
+    const q = f.quad.map(([x, y]) => [x / k, y / k]);
+    const ang = (Math.atan2(q[1][1] - q[0][1], q[1][0] - q[0][0]) + Math.atan2(q[2][1] - q[3][1], q[2][0] - q[3][0])) / 2;
+    const cw = (Math.hypot(q[1][0] - q[0][0], q[1][1] - q[0][1]) + Math.hypot(q[2][0] - q[3][0], q[2][1] - q[3][1])) / 2;
+    const ch = (Math.hypot(q[3][0] - q[0][0], q[3][1] - q[0][1]) + Math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1])) / 2;
+    const cx = q.reduce((s2, p2) => s2 + p2[0], 0) / 4, cy = q.reduce((s2, p2) => s2 + p2[1], 0) / 4;
+    const out = document.createElement('canvas'); out.width = Math.round(cw); out.height = Math.round(ch);
+    const o = out.getContext('2d'); o.fillStyle = '#fff'; o.fillRect(0, 0, out.width, out.height);
+    o.imageSmoothingQuality = 'high';
+    o.translate(out.width / 2, out.height / 2); o.rotate(-ang); o.translate(-cx, -cy);
+    o.drawImage(img, 0, 0);
+    return out;
+  }
   const box = await klafBoxOf(img);
   if (!box) return img;
-  const W = img.width, H = img.height;
   const X0 = box.x0 * W, Y0 = box.y0 * H, X1 = box.x1 * W, Y1 = box.y1 * H;
   const out = document.createElement('canvas'); out.width = Math.round(X1 - X0); out.height = Math.round(Y1 - Y0);
   out.getContext('2d').drawImage(img, X0, Y0, X1 - X0, Y1 - Y0, 0, 0, out.width, out.height);
@@ -670,6 +710,13 @@ async function klafBoxOf(img) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(img, 0, 0, w, h);
   const d = await readPixels(cx, 0, 0, w, h);
+  // the klaf finder first: it also finds a klaf under a glass plate (lid open, black around the glass)
+  const f = findKlaf(d, w, h);
+  if (f && !f.full && f.cover > 0.02 && f.cover < 0.9) {
+    const xs = f.quad.map((p2) => p2[0]), ys = f.quad.map((p2) => p2[1]);
+    const bx0 = Math.min(...xs), bx1 = Math.max(...xs), by0 = Math.min(...ys), by1 = Math.max(...ys), m = 0.03 * Math.max(bx1 - bx0, by1 - by0);
+    return { x0: Math.max(0, (bx0 - m) / w), y0: Math.max(0, (by0 - m) / h), x1: Math.min(1, (bx1 + m) / w), y1: Math.min(1, (by1 + m) / h) };
+  }
   const g = new Uint8Array(w * h), hist = new Uint32Array(256);
   for (let i = 0; i < w * h; i++) { const v = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) | 0; g[i] = v; hist[v]++; }
   let acc = 0, white = 0;
@@ -773,6 +820,10 @@ $('scanGo').onclick = async () => {
   $('scanGo').disabled = true;
   const say = (en, he) => { $('scanMsg').textContent = T(en, he); };
   const t0 = Date.now();
+  // the moving scanner and the seconds, while it scans
+  $('scanAnim').hidden = false;
+  const tick = () => { $('scanAnimTxt').textContent = T(`Scanning… ${Math.round((Date.now() - t0) / 1000)} s`, `סורק… ${Math.round((Date.now() - t0) / 1000)} שניות`); };
+  tick(); const animT = setInterval(tick, 1000);
   try {
     const route = await scanRoute();
     if (!route) throw new Error(T('The scanner helper is not connected', 'עוזר הסורק לא מחובר'));
@@ -803,7 +854,7 @@ $('scanGo').onclick = async () => {
     stopCamera();
     process(await cropToKlaf(img));
   } catch (e) { $('scanMsg').textContent = T('Scanning failed: ', 'הסריקה נכשלה: ') + e.message; }
-  finally { $('scanGo').disabled = false; }
+  finally { $('scanGo').disabled = false; clearInterval(animT); $('scanAnim').hidden = true; }
 };
 
 // ---------- ktav style: the typical shape of each letter in each style ----------
@@ -840,6 +891,7 @@ const runJob = (msg, transfer) => new Promise((resolve, reject) => { const id = 
 
 // a stopwatch of the steps of the last check (for measuring speed; window.__timing)
 const lap = (name) => { try { (window.__timing = window.__timing || []).push([name, Math.round(performance.now())]); } catch { /* ignore */ } };
+const ZOOM_MAX_PIXELS = 30e6; // a bigger picture (a whole scanner glass at 1200 dpi: 143 million) comes out black on a weak graphics card
 async function process(img) {
   if (parts.on && !parts.joined) { addPart(img); return; }
   try { window.__timing = []; } catch { /* ignore */ }
@@ -887,8 +939,15 @@ async function process(img) {
   forget();
   lap('checked');
   res.rgba = new Uint8ClampedArray(res.rgba);
-  // the full-resolution photo, for the big zoom of a marked place
+  // the full-resolution photo, for the big zoom of a marked place. A huge one (a whole scanner glass at 1200 dpi) is kept
+  // at most about 30 million pixels: drawn whole, a weak graphics card shows it black.
   res.src = { img, scale, w, h };
+  if (iw * ih > ZOOM_MAX_PIXELS) {
+    const f = Math.sqrt(ZOOM_MAX_PIXELS / (iw * ih));
+    const z = document.createElement('canvas'); z.width = Math.round(iw * f); z.height = Math.round(ih * f);
+    const zx = z.getContext('2d'); zx.imageSmoothingQuality = 'high'; zx.drawImage(img, 0, 0, z.width, z.height);
+    res.src = { img: z, scale: scale / f, w, h };
+  }
   // not good enough to check (too blurry, too dark, no klaf, far too many unclear places): say so, save nothing
   if (res.retake) { showRetake(res); return; }
   sortIssues(res.issues || [], (res.quality && res.quality.letterHeightPx) || 40);
@@ -1201,6 +1260,7 @@ function showReport(res, learned) {
   showStyleBox();
   explainSpots(res); showLevelBox(); fillIssueList(); fillCatBar(); showProblemPos();
   voiceStop(); selK = -1; showScribeBox(); showChanges();
+  drawReport(res); // the klaf picture right away (also for a check opened again from the list)
   setZoom(1);
   updatePageBar();
 }
@@ -1506,7 +1566,12 @@ async function saveAnswer(is, k, verdict, li, why, fromUndo = false) {
 
 function setZoom(z) {
   zoom = Math.max(1, Math.min(8, z));
-  $('reportCanvas').style.width = `${zoom * 100}%`;
+  // 100% = the whole klaf fits in its box (width and height), no scrollbars; more = zoomed in (wheel, +, a place)
+  const wrap = $('canvasWrap'), cv = $('reportCanvas');
+  const W = wrap.clientWidth, H = wrap.clientHeight, a = cv.width / cv.height;
+  const fit = W && H && cv.width > 300 ? Math.min(W, H * a) : 0;
+  cv.style.width = fit ? `${Math.round(fit * zoom)}px` : `${zoom * 100}%`;
+  wrap.classList.toggle('zoomed', zoom > 1.001);
   $('zoomLbl').textContent = `${Math.round(zoom * 100)}%`;
   $('canvasWrap').classList.toggle('can-drag', zoom > 1);
 }
@@ -1541,6 +1606,7 @@ $('canvasWrap').addEventListener('wheel', (e) => {
   wrap.scrollLeft = fx * cv.clientWidth - mx; wrap.scrollTop = fy * cv.clientHeight - my;
 }, { passive: false });
 $('zoomIn').onclick = () => setZoom(zoom * 1.5);
+window.addEventListener('resize', () => { if (!$('report').hidden) setZoom(zoom); }); // still fits after the window changes
 $('zoomOut').onclick = () => setZoom(zoom / 1.5);
 $('showBoxes').onchange = () => current && drawReport(current);
 $('showOk').onchange = async () => {
@@ -2542,8 +2608,11 @@ function showAiGuess(cell, it) {
 }
 function showAiGuessPanel(it) {
   const row = $('reviewAiRow'), ok = $('reviewAiOk'), a = it.aiShape, ex = expectOf(it);
+  $('reviewAiFix').hidden = true;
+  $('reviewAiFixBtn').hidden = !a;
   if (!a) { row.hidden = ok.hidden = true; return; }
   row.hidden = false; ok.hidden = true;
+  if (a.fixed) { row.textContent = `✏ ${T('You corrected Qwen', 'תיקנת את Qwen')}: ${a.why} (${a.fits ? T('the shape is fine', 'הצורה תקינה') : T('the shape is not fine', 'הצורה לא תקינה')}) – ${T('saved as a rule', 'נשמר ככלל')}`; return; }
   if (a.fits === null) {
     row.textContent = a.letter ? `🤖 ${T('Qwen: it looks like a written letter, not a spot – choose which one.', 'Qwen: זה נראה כמו אות כתובה ולא כתם – בחר איזו.')}${a.why ? ` ${a.why}` : ''}`
       : `🤖 ${T('Qwen: it looks like an ink spot, not a letter.', 'Qwen: זה נראה כמו כתם ולא אות.')}${a.why ? ` ${a.why}` : ''}`;
@@ -2554,6 +2623,34 @@ function showAiGuessPanel(it) {
     row.textContent = `🤖 ${T(`Qwen: by the text this must be ${ex}, but something in the shape does not fit:`, `Qwen: לפי הנוסח זו אמורה להיות ${ex}, אבל משהו בצורה לא מתאים:`)} ${a.why || ''}`;
   }
 }
+// The sofer corrects Qwen's comment on a letter: his words become a rule (as his answers on marked places do)
+$('reviewAiFixBtn').onclick = () => {
+  const box = $('reviewAiFix'); box.hidden = !box.hidden;
+  if (!box.hidden) { $('reviewAiFixText').value = ''; $('reviewAiFixText').focus(); }
+};
+async function fixAiComment(fine) {
+  const it = reviewSel && reviewSel.it; if (!it || !it.aiShape) return;
+  const why = $('reviewAiFixText').value.trim();
+  if (!why) { $('reviewAiFixText').focus(); toast(T('Write what is right first', 'כתוב קודם מה נכון')); return; }
+  const ex = expectOf(it), before = { ...it.aiShape }, beforeGuess = it.aiGuess;
+  const key = `reviewfix:${it.uid || it.id}`;
+  const item = { key, kind: 'spot', letter: ex || null, verdict: fine ? 'kosher' : 'pasul', why, issueKind: 'shape',
+    note: before.why ? `Qwen כתב: «${before.why}»` : '', image: viewPng(it.zoom || it.view) };
+  const apply = async (shape, guess, learn) => {
+    it.aiShape = shape; it.aiGuess = guess; await db.put('review', it);
+    for (const c of $('reviewGrid').children) if (c._it === it) showAiGuess(c, it);
+    if (reviewSel && reviewSel.it === it) showAiGuessPanel(it);
+    if (learn) learnFromWords(item); else await forgetKey(key);
+  };
+  const after = { fits: fine, letter: true, why, fixed: true };
+  await apply(after, fine ? ex : 'nofit', true);
+  pushUndo({ label: T('correction of Qwen', 'תיקון של Qwen'), undo: () => apply(before, beforeGuess, false), redo: () => apply(after, fine ? ex : 'nofit', true) });
+  toast(`📏 ${T('Saved – Qwen makes it a rule', 'נשמר – Qwen הופך את זה לכלל')}`);
+}
+$('reviewAiFixOk').onclick = () => fixAiComment(true);
+$('reviewAiFixBad').onclick = () => fixAiComment(false);
+$('reviewAiFixText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); fixAiComment(true); } });
+
 async function guessReview() {
   const job = ++guessJob;
   const todo = reviewItems.filter((it) => !it.aiShape);
@@ -2860,7 +2957,7 @@ function chooseFrame(img, w, h, opt = {}) {
     cv.width = Math.max(1, Math.round(w * sc)); cv.height = Math.max(1, Math.round(h * sc));
     const base = document.createElement('canvas'); base.width = cv.width; base.height = cv.height;
     base.getContext('2d').drawImage(img, 0, 0, base.width, base.height);
-    const fit = () => { const ww = $('frameWrap').clientWidth || 360; cv.style.width = `${Math.min(ww, (window.innerHeight * 0.66 * cv.width) / cv.height)}px`; };
+    const fit = () => { const ww = $('frameWrap').clientWidth || 360; cv.style.width = `${Math.min(ww, (Math.max(220, window.innerHeight - 350) * cv.width) / cv.height)}px`; }; // the picture and its buttons fit the window
     fit();
     const ctx = cv.getContext('2d');
     const u = () => cv.width / (cv.clientWidth || cv.width);
@@ -3081,8 +3178,9 @@ async function openChecks() {
 }
 async function keepOpenCheck(scan, img, res, learned) {
   try {
-    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
-    c.getContext('2d').drawImage(img, 0, 0);
+    const zimg = (res.src && res.src.img) || img; // the zoom's own picture (a huge scan is kept smaller – see ZOOM_MAX_PIXELS)
+    const c = document.createElement('canvas'); c.width = zimg.width; c.height = zimg.height;
+    c.getContext('2d').drawImage(zimg, 0, 0);
     const src = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92));
     const oc = { scanUid: scan.uid, k: -1, src, scale: res.src.scale, sw: res.src.w, sh: res.src.h, spotViews: state.spotViews || [], learned: { sure: learned.sure, unsure: learned.unsure }, date: Date.now() };
     await db.set('openChecks', [oc, ...(await openChecks()).filter((o) => o.scanUid !== scan.uid)].slice(0, OPEN_MAX));
@@ -3135,6 +3233,16 @@ async function showResume() {
   }
 }
 $('resumeFold').onchange = async () => { await db.set('resumeFold', $('resumeFold').checked); showResume(); };
+/** A picture that is (almost) all black – a huge scan that the graphics card could not draw when it was saved. */
+function blackPicture(img) {
+  try {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+    const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, 64, 64);
+    const d = x.getImageData(0, 0, 64, 64).data; let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+    return sum / (64 * 64 * 3) < 8;
+  } catch { return false; }
+}
 async function resumeCheck(oc, scan) {
   show('busy', false); $('busyMsg').textContent = T('Opening the check…', 'פותח את הבדיקה…');
   try {
@@ -3143,6 +3251,7 @@ async function resumeCheck(oc, scan) {
     const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(bmp, 0, 0, scan.w, scan.h);
     const rgba = new Uint8ClampedArray(await readPixels(ctx, 0, 0, scan.w, scan.h));
     let srcImg = null; try { if (oc.src) srcImg = await createImageBitmap(oc.src); } catch { /* the big zoom uses the klaf picture */ }
+    if (srcImg && blackPicture(srcImg)) srcImg = null; // saved from a picture too big for the graphics card: black – use the klaf picture
     const res = { ok: true, rgba, w: scan.w, h: scan.h, issues: scan.issues || [], quality: scan.quality || { warnings: [] }, stats: scan.stats, letterH: scan.letterH, boxes: [], src: srcImg ? { img: srcImg, scale: oc.scale, w: oc.sw, h: oc.sh } : null };
     state.lastScan = scan; state.spotViews = oc.spotViews || []; state.mode = 'check'; state.compare = null;
     state.target = null;
@@ -3156,11 +3265,12 @@ async function resumeCheck(oc, scan) {
 const undoSt = [], redoSt = [];
 function pushUndo(a) { undoSt.push(a); redoSt.length = 0; showUndo(); }
 function showUndo() {
-  const any = undoSt.length || redoSt.length;
-  $('undoBtn').hidden = $('redoBtn').hidden = !any;
-  $('undoBtn').disabled = !undoSt.length; $('redoBtn').disabled = !redoSt.length;
+  // always shown, on every page (grey when there is nothing to undo / redo)
+  $('undoBtn').hidden = $('redoBtn').hidden = false;
+  $('undoBtn').disabled = $('homeUndo').disabled = !undoSt.length; $('redoBtn').disabled = $('homeRedo').disabled = !redoSt.length;
   $('undoBtn').title = undoSt.length ? `${T('Undo', 'ביטול')}: ${undoSt[undoSt.length - 1].label} (Ctrl+Z)` : T('Undo', 'ביטול');
   $('redoBtn').title = redoSt.length ? `${T('Redo', 'חזרה על הפעולה')}: ${redoSt[redoSt.length - 1].label} (Ctrl+Y)` : T('Redo', 'חזרה על הפעולה');
+  $('homeUndo').title = $('undoBtn').title; $('homeRedo').title = $('redoBtn').title;
 }
 let undoBusy = false;
 async function runUndo(redo = false) {
@@ -3171,7 +3281,10 @@ async function runUndo(redo = false) {
   catch (e) { toast(`${T('Could not', 'לא הצליח')}: ${e.message}`); }
   finally { undoBusy = false; showUndo(); }
 }
+showUndo();
 $('undoBtn').onclick = () => runUndo(false);
+$('homeUndo').onclick = () => runUndo(false);
+$('homeRedo').onclick = () => runUndo(true);
 $('redoBtn').onclick = () => runUndo(true);
 document.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey) || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
@@ -4131,6 +4244,7 @@ async function checkJoinsWithQwen(out) {
 
 // for automatic testing only (open index.html?dev)
 if (location.search.includes('dev')) window.__stitch = (imgs) => stitchParts(imgs);
+if (location.search.includes('dev')) window.__cropToKlaf = cropToKlaf; // tests: the crop right after a scan
 if (location.search.includes('dev')) window.__checkImage = (img, mode = 'check') => { state.mode = mode; if (mode !== 'check') state.target = null; return process(img); };
 
 init();
