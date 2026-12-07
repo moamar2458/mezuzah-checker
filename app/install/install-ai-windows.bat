@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 title Mezuzah Checker - local AI
-rem Mezuzah Checker: installs the scanner helper and the local AI (Ollama + Qwen) on Windows, and lets the app connect to them.
+rem Mezuzah Checker: one installer for everything on Windows - the scanner helper, the STaM library and the local AI (Ollama + Qwen) - and lets the app connect to them.
 rem Double-click once. Running it again is safe: it only does what is missing. Everything stays on this computer.
 rem Only the scanner helper: run it with the word scanner (install-ai-windows.bat scanner), or name the file install-scanner-windows.bat.
 set MODEL=qwen3.5:4b
@@ -36,6 +36,31 @@ if "%ONLY%"=="1" (
   echo.
   pause
   exit /b
+)
+echo.
+echo == The STaM library / ספריית סת"ם (the halachot of every letter, for Qwen's questions)
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$ErrorActionPreference='Stop';" ^
+  "$py = $null; foreach ($c in @('py','python')) { $g = Get-Command $c -ErrorAction SilentlyContinue; if ($g -and $g.Source -notlike '*WindowsApps*') { $py = $g.Source; break } };" ^
+  "if (-not $py) { Write-Host '   installing Python (needs the internet)...'; $pi = Join-Path $env:TEMP 'python-setup.exe'; Invoke-WebRequest 'https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe' -OutFile $pi -UseBasicParsing; Start-Process $pi -ArgumentList '/quiet','InstallAllUsers=0','PrependPath=1','Include_launcher=1' -Wait; $py = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe' };" ^
+  "if (-not (Test-Path $py)) { throw 'Python was not installed' };" ^
+  "$pyw = Join-Path (Split-Path $py) 'pythonw.exe'; if (-not (Test-Path $pyw)) { $pyw = $py };" ^
+  "$dir = Join-Path $env:LOCALAPPDATA 'StamLibrary'; New-Item -ItemType Directory -Force -Path $dir | Out-Null;" ^
+  "$pkg = Join-Path $env:TEMP 'stam-library.tar.gz'; $local = Join-Path $env:HERE 'stam-library.tar.gz';" ^
+  "if (Test-Path $local) { Copy-Item $local $pkg -Force } else { Invoke-WebRequest ($env:SITE + '/install/stam-library.tar.gz') -OutFile $pkg -UseBasicParsing };" ^
+  "tar -xzf $pkg -C $dir; if ($LASTEXITCODE) { throw 'The library package could not be opened' };" ^
+  "Write-Host '   downloading the books from Sefaria (once, a few minutes)...';" ^
+  "& $py -I (Join-Path $dir 'app\sources.py'); if ($LASTEXITCODE) { throw 'The book download failed - run again, it continues where it stopped' };" ^
+  "if (-not (Test-Path (Join-Path $dir 'data\index.sqlite'))) { Push-Location $dir; & $py -I -c 'import sys; sys.path.insert(0, ''app''); import library; print(''   index:'', library.rebuild(), ''pieces'')'; Pop-Location };" ^
+  "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*StamLibrary*server.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue };" ^
+  "$vbs = Join-Path ([Environment]::GetFolderPath('Startup')) 'STaM library.vbs'; $q = [char]34;" ^
+  "Set-Content -Path $vbs -Encoding ASCII -Value ('CreateObject(' + $q + 'WScript.Shell' + $q + ').Run ' + $q + $q + $q + $pyw + $q + $q + ' -I ' + $q + $q + (Join-Path $dir 'app\server.py') + $q + $q + $q + ', 0, False');" ^
+  "Start-Process wscript.exe -ArgumentList ($q + $vbs + $q);" ^
+  "$ok=$false; for ($i=0; $i -lt 30; $i++) { try { $r = Invoke-WebRequest 'http://127.0.0.1:8770/api/status' -Headers @{ Origin = $env:ORIGINS } -UseBasicParsing -TimeoutSec 2; if ($r.Headers['Access-Control-Allow-Origin'] -eq $env:ORIGINS) { $ok=$true; break } } catch { Start-Sleep 1 } };" ^
+  "if (-not $ok) { throw 'The STaM library did not start' }; Write-Host '   OK: the STaM library runs, starts by itself with the computer, and the checker site can reach it'"
+if errorlevel 1 (
+  echo.
+  echo !! The STaM library could not be set up - see the message above. / ספריית סת"ם לא הותקנה - ראה את ההודעה למעלה.
 )
 echo.
 echo == Installing the local AI for the mezuzah checker / מתקין בינה מלאכותית מקומית

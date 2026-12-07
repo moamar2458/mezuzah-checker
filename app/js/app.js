@@ -2123,7 +2123,7 @@ async function showAiLine() {
 const FROM_WEB_ON_PC = typeof location !== 'undefined' && location.protocol === 'https:' && !/\.ts\.net$/.test(location.hostname) && matchMedia('(pointer: fine)').matches;
 const LOCAL_URL = 'http://localhost:8080/';
 const localHint = (st) => (st.state === 'off' && FROM_WEB_ON_PC
-  ? ` · ${T(`On this PC the browser does not let a website reach Qwen and the STaM library. Open the checker from the PC program: <a href="${LOCAL_URL}">${LOCAL_URL}</a> (start-ubuntu.sh).`, `במחשב הזה הדפדפן לא מרשה לאתר מהאינטרנט להתחבר ל־Qwen ולספריית סת״ם. פתח את הבודק דרך תוכנת המחשב: <a href="${LOCAL_URL}">${LOCAL_URL}</a> (start-ubuntu.sh).`)}`
+  ? ` · ${T(`To use Qwen and the STaM library from the website: Settings → "🔓 Connect the website to this computer" (the browser asks once). Or open the checker from the PC program: <a href="${LOCAL_URL}">${LOCAL_URL}</a>`, `כדי להשתמש ב־Qwen ובספריית סת״ם מהאתר: הגדרות ← "🔓 חבר את האתר למחשב הזה" (הדפדפן שואל פעם אחת). או פתח את הבודק דרך תוכנת המחשב: <a href="${LOCAL_URL}">${LOCAL_URL}</a>`)}`
   : '');
 async function showAiReport() {
   const el = $('aiReportLine'); if (!el) return;
@@ -2154,17 +2154,44 @@ async function showAiSection() {
   }
 }
 $('aiCheck').onclick = async () => { await showAiSection(); showAiLine(); workQueue(ruleMade).then(() => { showAiSection(); showAiLine(); }); };
-$('aiInstall').onclick = () => {
+/** Download the one installer for this computer (Ollama + Qwen + the STaM library + the scanner helper) and say how to open it. */
+function downloadInstaller(help) {
   const win = /windows/i.test(navigator.userAgent);
   const file = win ? 'install-ai-windows.bat' : 'install-ai-ubuntu.sh';
   const a = document.createElement('a'); a.href = `install/${file}`; a.download = file; document.body.appendChild(a); a.click(); a.remove();
-  const help = $('aiInstallHelp'); help.hidden = false;
+  help.hidden = false;
   help.innerHTML = win
-    ? T(`<b>1.</b> Open the file <b>${file}</b> from your downloads (double-click). If Windows asks, press "More info" → "Run anyway".<br><b>2.</b> Wait until it says "All done" (Qwen is about 3.4 GB).<br><b>3.</b> Come back here and press "Check connection again" – it shows <b>connected</b>.`,
-      `<b>1.</b> פתח את הקובץ <b>${file}</b> מההורדות (לחיצה כפולה). אם Windows שואל, לחץ "מידע נוסף" ← "הפעל בכל זאת".<br><b>2.</b> חכה עד שכתוב "הכול מוכן" (Qwen שוקל בערך 3.4GB).<br><b>3.</b> חזור לכאן ולחץ "בדוק חיבור שוב" – יופיע <b>מחובר</b>.`)
-    : T(`<b>1.</b> Open the Terminal (Ctrl+Alt+T), paste this and press Enter:<br><code dir="ltr">bash ~/Downloads/${file}</code><br>(it asks for your computer password once)<br><b>2.</b> Wait until it says "All done" (Qwen is about 3.4 GB).<br><b>3.</b> Come back here and press "Check connection again" – it shows <b>connected</b>.`,
-      `<b>1.</b> פתח את הטרמינל (Ctrl+Alt+T), הדבק את זה ולחץ Enter:<br><code dir="ltr">bash ~/Downloads/${file}</code><br>(הוא שואל פעם אחת את הסיסמה של המחשב)<br><b>2.</b> חכה עד שכתוב "הכול מוכן" (Qwen שוקל בערך 3.4GB).<br><b>3.</b> חזור לכאן ולחץ "בדוק חיבור שוב" – יופיע <b>מחובר</b>.`);
-};
+    ? T(`<b>1.</b> Open the file <b>${file}</b> from your downloads (double-click). If Windows asks, press "More info" → "Run anyway".<br><b>2.</b> Wait until it says "All done" – it installs Ollama, Qwen (about 3.4 GB), the STaM library (its books come from Sefaria) and the scanner helper.<br><b>3.</b> Come back here and press "Connect the website to this computer" – it shows <b>connected</b>.`,
+      `<b>1.</b> פתח את הקובץ <b>${file}</b> מההורדות (לחיצה כפולה). אם Windows שואל, לחץ "מידע נוסף" ← "הפעל בכל זאת".<br><b>2.</b> חכה עד שכתוב "הכול מוכן" – הוא מתקין את Ollama, את Qwen (בערך 3.4GB), את ספריית סת״ם (הספרים יורדים מספריא) ואת עוזר הסורק.<br><b>3.</b> חזור לכאן ולחץ "חבר את האתר למחשב הזה" – יופיע <b>מחובר</b>.`)
+    : T(`<b>1.</b> Open the Terminal (Ctrl+Alt+T), paste this and press Enter:<br><code dir="ltr">bash ~/Downloads/${file}</code><br>(it asks for your computer password once)<br><b>2.</b> Wait until it says "All done" – it installs Ollama, Qwen (about 3.4 GB), the STaM library (its books come from Sefaria) and the scanner helper.<br><b>3.</b> Come back here and press "Connect the website to this computer" – it shows <b>connected</b>.`,
+      `<b>1.</b> פתח את הטרמינל (Ctrl+Alt+T), הדבק את זה ולחץ Enter:<br><code dir="ltr">bash ~/Downloads/${file}</code><br>(הוא שואל פעם אחת את הסיסמה של המחשב)<br><b>2.</b> חכה עד שכתוב "הכול מוכן" – הוא מתקין את Ollama, את Qwen (בערך 3.4GB), את ספריית סת״ם (הספרים יורדים מספריא) ואת עוזר הסורק.<br><b>3.</b> חזור לכאן ולחץ "חבר את האתר למחשב הזה" – יופיע <b>מחובר</b>.`);
+}
+$('aiInstall').onclick = () => downloadInstaller($('aiInstallHelp'));
+$('setupAll').onclick = () => downloadInstaller($('setupHelp'));
+
+/**
+ * The website (GitHub) and the programs on this computer: the browser lets a website reach Qwen and the STaM library
+ * on this computer only after asking once ("access to other apps and devices on this computer / the local network").
+ * This button makes the browser ask, and says what is connected.
+ */
+async function connectPc() {
+  const info = $('pcConnectInfo');
+  info.textContent = T('Asking the browser… If it asks to allow access to apps and devices on this computer (local network) – press Allow.', 'שואל את הדפדפן… אם הוא שואל אם לאפשר גישה לאפליקציות ולמכשירים במחשב הזה (רשת מקומית) – לחץ "אפשר".');
+  const probe = async (url) => { const c = new AbortController(); const t = setTimeout(() => c.abort(), 60000); try { return (await fetch(url, { cache: 'no-store', signal: c.signal })).ok ? 'ok' : 'off'; } catch { return 'blocked'; } finally { clearTimeout(t); } };
+  const qwen = await probe('http://127.0.0.1:11434/api/tags');
+  const lib = await probe('http://127.0.0.1:8770/api/status');
+  let perm = '';
+  for (const name of ['local-network-access', 'loopback-network', 'local-network']) { try { perm = (await navigator.permissions.query({ name })).state; break; } catch { /* this browser does not know this name */ } }
+  const okTxt = (x) => (x === 'ok' ? T('connected ✓', 'מחובר ✓') : T('not connected', 'לא מחובר'));
+  let h = `Qwen: <b>${okTxt(qwen)}</b> · ${T('STaM library', 'ספריית סת״ם')}: <b>${okTxt(lib)}</b>.`;
+  if (qwen !== 'ok' || lib !== 'ok') {
+    if (perm === 'denied') h += ` ${T('The browser was told not to let this site reach this computer. To change it: press the icon left of the address (🔒 / ⚙) → "Local network access" (or "Apps on this device") → Allow, then press this button again.', 'נאמר לדפדפן לא לתת לאתר להתחבר למחשב הזה. כדי לשנות: לחץ על הסמל שמשמאל לכתובת (🔒 / ⚙) ← "גישה לרשת המקומית" (או "אפליקציות במכשיר הזה") ← אפשר, ואז לחץ שוב על הכפתור הזה.')}`;
+    else h += ` ${T('If the browser asked and you allowed it, the programs are not running on this computer: press "Download & install all" (once). On the PC you can also open the checker from the PC program:', 'אם הדפדפן שאל ואישרת, התוכנות לא פועלות במחשב הזה: לחץ "הורד והתקן הכול" (פעם אחת). במחשב אפשר גם לפתוח את הבודק דרך תוכנת המחשב:')} <a href="${LOCAL_URL}">${LOCAL_URL}</a>`;
+  }
+  info.innerHTML = h;
+  await aiStatus(true); showAiLine();
+}
+$('pcConnect').onclick = connectPc;
 
 async function openLibrary() {
   const counts = await db.labelCounts();

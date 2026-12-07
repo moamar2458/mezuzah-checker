@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Mezuzah Checker – installs the local AI (Ollama + Qwen) and the scanner helper on Ubuntu, and lets the app connect to them.
+# Mezuzah Checker – one installer for everything on Ubuntu: the local AI (Ollama + Qwen), the scanner helper and the
+# סת"ם library (the halachot of every letter, for Qwen's questions on marked places). They all start with the computer,
+# and the app (also the website) can connect to them.
 # Open it once:  bash ~/Downloads/install-ai-ubuntu.sh   (it asks for your computer password once)
 # Only the PC helper (scanner + Hebrew voice):  bash ~/Downloads/install-ai-ubuntu.sh --scanner
+# Only the סת"ם library:  bash ~/Downloads/install-ai-ubuntu.sh --stam
 # Everything stays on this computer. Running it again is safe: it only does what is missing.
 # The Qwen size is chosen by how strong this computer is (the app chooses the same way):
 #   graphics card 20GB+ → 27b · 9GB+ (or no card and 48GB RAM) → 9b · 4GB+ (or 12GB RAM) → 4b · weaker → 2b
@@ -19,7 +22,9 @@ MODEL="${MODEL:-$(pick_model)}"
 ORIGINS="https://moamar2458.github.io"
 SITE="https://moamar2458.github.io/mezuzah-checker/app"
 SCAN_PORT=17345
+STAM_PORT=8770
 ONLY_SCANNER=0; case "$1" in --scanner|--voice|--helper) ONLY_SCANNER=1;; esac
+ONLY_STAM=0; [ "$1" = "--stam" ] && ONLY_STAM=1
 VOICE_URL="https://huggingface.co/thewh1teagle/piper-he-noa/resolve/main"
 
 # opened by a double-click without a terminal: open one, so the password can be typed
@@ -76,6 +81,44 @@ install_scanner() {
   if echo "$LIST" | grep -q '"id"'; then echo "   ✓ $(echo "$LIST" | grep -o '"name": "[^"]*"' | head -3 | cut -d'"' -f4 | tr '\n' ' ')"
   else echo "   ! no scanner found now – check that it is on and on the same Wi-Fi (you can look again in the app)"; fi
 }
+# ---------- the סת"ם library: the halachot of every letter, word for word from the books ----------
+# Its program comes from the checker site; the books are downloaded from Sefaria onto this computer (once).
+install_stam() {
+  say "מתקין את ספריית סת״ם (ההלכות של כל אות) / Installing the STaM library"
+  command -v python3 >/dev/null || { sudo apt-get update && sudo apt-get install -y python3; } || fail "לא ניתן להתקין Python / could not install Python"
+  python3 -c "import sqlite3; sqlite3.connect(':memory:').execute('create virtual table t using fts5(x)')" 2>/dev/null || fail "ה־Python במחשב בלי FTS5 / this Python's sqlite has no FTS5"
+  # a library that is already on this computer (~/sofer-library) is used as it is; otherwise it goes to ~/.local/share/stam-library
+  if [ -f "$HOME/sofer-library/app/server.py" ]; then SDIR="$HOME/sofer-library"; echo "   using the library in $SDIR"
+  else
+    SDIR="$HOME/.local/share/stam-library"; mkdir -p "$SDIR"
+    HERE="$(cd "$(dirname "$0")" && pwd)"; PKG="$(mktemp)"
+    if [ -f "$HERE/stam-library.tar.gz" ]; then cp "$HERE/stam-library.tar.gz" "$PKG"
+    else curl -fsSL "$SITE/install/stam-library.tar.gz" -o "$PKG" || fail "לא ניתן להוריד את ספריית סת״ם / could not download the library"; fi
+    tar xzf "$PKG" -C "$SDIR" || fail "הקובץ של הספרייה פגום / the library package is broken"; rm -f "$PKG"
+  fi
+  echo "   מוריד את הספרים מספריא (פעם אחת, כמה דקות) / downloading the books from Sefaria (once, a few minutes)"
+  (cd "$SDIR" && python3 -I app/sources.py) || fail "ההורדה של הספרים נכשלה – הרץ שוב, הוא ממשיך מאיפה שעצר / the book download failed – run again, it continues"
+  [ -f "$SDIR/data/index.sqlite" ] || (cd "$SDIR" && python3 -I -c "import sys; sys.path.insert(0, 'app'); import library; print('   index:', library.rebuild(), 'pieces')") \
+    || fail "לא ניתן לבנות את האינדקס / could not build the index"
+  mkdir -p ~/.config/systemd/user
+  { echo "[Unit]"; echo "Description=STaM library for the mezuzah checker (http://127.0.0.1:$STAM_PORT)"
+    echo "[Service]"; echo "ExecStart=$(command -v python3) -I $SDIR/app/server.py"; echo "Restart=always"; echo "RestartSec=3"
+    echo "[Install]"; echo "WantedBy=default.target"; } > ~/.config/systemd/user/stam-library.service
+  # starts with the computer, also before you log in – so the website can reach it whenever the PC is on
+  loginctl show-user "$USER" -p Linger 2>/dev/null | grep -q "=yes" || sudo loginctl enable-linger "$USER" >/dev/null 2>&1
+  systemctl --user daemon-reload && systemctl --user enable stam-library >/dev/null 2>&1 && systemctl --user restart stam-library \
+    || fail "לא ניתן להפעיל את ספריית סת״ם / could not start the library"
+  for i in $(seq 20); do curl -s -m 2 http://127.0.0.1:$STAM_PORT/api/status >/dev/null && break; sleep 1; done
+  curl -s -m 3 -D - -o /dev/null -H "Origin: $ORIGINS" "http://127.0.0.1:$STAM_PORT/api/letter?k=%D7%94&issue=leg" | grep -qi "access-control-allow-origin: $ORIGINS" \
+    || fail "ספריית סת״ם לא עלתה / the library did not start"
+  echo "   ✓ the STaM library runs, starts by itself with the computer, and the checker site can reach it"
+}
+if [ "$ONLY_STAM" = 1 ]; then
+  install_stam
+  say "✓ הכול מוכן! / All done!"
+  read -rp "לחץ Enter לסגירה / Press Enter to close " _
+  exit 0
+fi
 if [ "$ONLY_SCANNER" = 1 ]; then
   install_scanner
   say "✓ הכול מוכן! חזור לבודק המזוזות – יופיע שם 'סורק מחובר'. / All done! The checker shows 'scanner connected'."
@@ -84,13 +127,13 @@ if [ "$ONLY_SCANNER" = 1 ]; then
 fi
 
 if ! command -v ollama >/dev/null; then
-  say "1/4 מתקין את Ollama / Installing Ollama (needs the internet and your password)"
+  say "1/5 מתקין את Ollama / Installing Ollama (needs the internet and your password)"
   curl -fsSL https://ollama.com/install.sh | sh || fail "ההתקנה של Ollama נכשלה / Ollama install failed"
 else
-  say "1/4 Ollama כבר מותקן / Ollama is already installed"
+  say "1/5 Ollama כבר מותקן / Ollama is already installed"
 fi
 
-say "2/4 מפעיל את Ollama עם המחשב, ומאפשר לאתר של הבודק להתחבר / Starting Ollama with the computer + OLLAMA_ORIGINS"
+say "2/5 מפעיל את Ollama עם המחשב, ומאפשר לאתר של הבודק להתחבר / Starting Ollama with the computer + OLLAMA_ORIGINS"
 ENVS="OLLAMA_ORIGINS=$ORIGINS OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_NUM_PARALLEL=1 OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0"
 if command -v systemctl >/dev/null && systemctl list-unit-files ollama.service 2>/dev/null | grep -q '^ollama.service'; then
   # the system service (made by the Ollama installer): the settings go into the service itself, and it starts with the computer
@@ -119,10 +162,13 @@ fi
 for i in $(seq 30); do curl -s -m 2 http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 1; done
 curl -s -m 2 http://127.0.0.1:11434/api/tags >/dev/null || fail "Ollama לא עלה / Ollama did not start"
 
-say "3/4 עוזר הסורק / the scanner helper"
+say "3/5 עוזר הסורק / the scanner helper"
 install_scanner
 
-say "4/4 מוריד את Qwen ($MODEL – הגודל שמתאים למחשב הזה; זה לוקח זמן) / Downloading Qwen"
+say "4/5 ספריית סת״ם / the STaM library"
+install_stam
+
+say "5/5 מוריד את Qwen ($MODEL – הגודל שמתאים למחשב הזה; זה לוקח זמן) / Downloading Qwen"
 ollama pull "$MODEL" || fail "ההורדה של Qwen נכשלה / Qwen download failed"
 
 CODE=$(curl -s -m 3 -o /dev/null -w "%{http_code}" -H "Origin: $ORIGINS" http://127.0.0.1:11434/api/tags)

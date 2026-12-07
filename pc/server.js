@@ -15,7 +15,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import zlib from 'node:zlib';
 import { LETTERS, LETTER_INDEX } from '../app/js/reference.js';
 import { modelTrusted, MIN_REAL } from '../app/js/pipeline.js';
@@ -571,6 +571,27 @@ async function api(req, res, p) {
   return send(res, 404, { error: 'unknown' });
 }
 
+// ---------- the סת"ם library on this PC: opened with the PC program and closed with it (one program to open) ----------
+// When it already runs by itself (the installer makes it start with the computer), it is used and left running.
+const STAM_DIR = [process.env.STAM_DIR, path.join(os.homedir(), 'sofer-library'), path.join(os.homedir(), '.local', 'share', 'stam-library'),
+  process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'StamLibrary')].find((d) => d && fs.existsSync(path.join(d, 'app', 'server.py')));
+let stamChild = null;
+async function startStam() {
+  if (!STAM_DIR || !/^http:\/\/(127\.0\.0\.1|localhost):/.test(STAM)) return;
+  try { if ((await fetch(`${STAM}/api/status`, { signal: AbortSignal.timeout(1500) })).ok) { console.log('  STaM library:   already running (left running when this closes)'); return; } } catch { /* not running */ }
+  const py = process.platform === 'win32' ? 'python' : 'python3';
+  stamChild = spawn(py, ['-I', path.join(STAM_DIR, 'app', 'server.py')], { stdio: 'ignore', windowsHide: true });
+  stamChild.on('error', (e) => { console.log(`  STaM library could not start: ${e.message}`); stamChild = null; });
+  stamChild.on('exit', () => { stamChild = null; });
+  for (let i = 0; i < 20 && stamChild; i++) {
+    try { if ((await fetch(`${STAM}/api/status`, { signal: AbortSignal.timeout(1000) })).ok) { console.log(`  STaM library:   started (${STAM_DIR}), closes with this window`); return; } } catch { /* starting */ }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+}
+function stopStam() { if (stamChild) { try { stamChild.kill(); } catch { /* gone */ } stamChild = null; } }
+process.on('exit', stopStam);
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { stopStam(); process.exit(0); });
+
 const server = http.createServer(async (req, res) => {
   try {
     const p = decodeURIComponent(req.url.split('?')[0]);
@@ -611,6 +632,7 @@ server.listen(PORT, LAN ? '0.0.0.0' : '127.0.0.1', () => {
   console.log(`  Pairing code:   ${config.users[0].code}   (type it into your phone once)`);
   if (config.users.length > 1) console.log(`  Helpers:        ${config.users.length - 1} (manage them on the PC screen → Library & AI)`);
   console.log(`  Data folder:    ${DATA}`);
+  startStam();
   console.log(`  Letters:        ${library.length} in the library, AI: ${state.currentModel || 'none yet'}`);
   console.log(LAN ? '  Open to the home network (no https: the phone uses its own camera app).' : `  For the phone (once, private to your tailnet):  sudo tailscale serve --bg --https=8443 ${PORT}`);
   console.log('');
