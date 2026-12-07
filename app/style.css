@@ -252,6 +252,7 @@ body.no-scroll { overflow: hidden; }
 header .help-btn { margin-inline-start: auto; width: 36px; height: 36px; border-radius: 50%; border: 2px solid currentColor; background: none; color: inherit; font-size: 20px; font-weight: 700; line-height: 1; padding: 0; flex: none; }
 .issues .ai-why { display: block; color: #5a3fb0; font-size: 14px; margin-top: 2px; }
 @media (prefers-color-scheme: dark) { .issues .ai-why { color: #b9a6ff; } }
+.spot-src { font-size: 13px; color: var(--muted, #6b665b); margin-top: 4px; white-space: pre-wrap; }
 .issues .ai-why .ai-src { display: block; color: var(--muted, #6b665b); font-size: 13px; margin-top: 2px; }
 .sort-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
 .sort-row select, #spotQ, #askInput, #sumText, .reminder textarea { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }

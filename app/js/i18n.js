@@ -65,7 +65,8 @@ export function translatePage(dict, buttonParent = document.querySelector('heade
 
 // ---------- final letters: a lone ך ם ן ף ץ is written "ך סופית", so it is clear the app means the final letter ----------
 const HEB = '\\u0591-\\u05BD\\u05BF-\\u05C7\\u05D0-\\u05EA\\u05F3\\u05F4';
-const FINAL_RE = new RegExp(`(^|[^${HEB}])([ךםןףץ])(?![${HEB}]|\\s*סופית)`, 'g');
+// (a final letter right after a Hebrew letter and a quote mark ends an abbreviation, like נו"ן or האלפי"ן – not a lone letter)
+const FINAL_RE = new RegExp(`(^|[^${HEB}])(?<![${HEB}]["'])([ךםןףץ])(?![${HEB}]|\\s*סופית)`, 'g');
 /** "אמורה להיות ך" → "אמורה להיות ך סופית" (words that end in a final letter are left as they are). */
 export const finals = (s) => (lang === 'he' && s && /[ךםןףץ]/.test(s) ? String(s).replace(FINAL_RE, '$1$2 סופית') : s);
 /** Keep doing it for every text the page shows (also Qwen's answers and texts saved earlier). Not inside .no-finals. */

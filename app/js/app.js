@@ -1621,7 +1621,9 @@ function drawSpot() {
   $('spotTitle').textContent = cat && at >= 0
     ? `${T('Place', 'מקום')} ${spot.k + 1} · ${at + 1} ${T('of', 'מתוך')} ${ids.length} ${T(cat[2], cat[3])}`
     : `${T('Place', 'מקום')} ${spot.k + 1} ${T('of', 'מתוך')} ${n}`;
-  $('spotWhy').textContent = (is.why || is.note || '') + (is.aiWhy ? `\n🤖 ${is.aiWhy}` : '') + (is.aiWhy && is.aiSrc ? `\n📖 ${sourceText(is.aiSrc)}: «${is.aiSrc.text}»` : '');
+  $('spotWhy').textContent = (is.why || is.note || '') + (is.aiWhy ? `\n🤖 ${is.aiWhy}` : '');
+  $('spotSrc').hidden = !(is.aiWhy && is.aiSrc); // the book's words, in their own place (no-finals: never changed)
+  $('spotSrc').textContent = is.aiWhy && is.aiSrc ? `📖 ${sourceText(is.aiSrc)}: «${is.aiSrc.text}»` : '';
   $('spotWhy').classList.toggle('ok', !!is.okLike && (!is.answer || is.answer.verdict === 'kosher'));
   const okNote = is.okLike ? [...(is.rules || []).filter((r) => r.verdict === 'kosher').map((r) => r.rule), ...((is.prevKind ?? is.taughtKind) === 'good' && (is.prevNote ?? is.taughtNote) ? [is.prevNote ?? is.taughtNote] : [])] : [];
   $('spotOk').hidden = !okNote.length;
@@ -2116,11 +2118,18 @@ async function showAiLine() {
     el.innerHTML = `<span class="ai-dot${h.ok ? '' : ' off'}"></span>${h.ok ? T('Scanner connected', 'סורק מחובר') : T('Scanner helper not connected', 'עוזר הסורק לא מחובר')}`;
   });
 }
+// Opened from the internet (GitHub) on the PC: the browser does not let a website reach programs on this computer
+// (Qwen, the סת"ם library) – the checker must be opened through the PC program, at http://localhost:8080
+const FROM_WEB_ON_PC = typeof location !== 'undefined' && location.protocol === 'https:' && !/\.ts\.net$/.test(location.hostname) && matchMedia('(pointer: fine)').matches;
+const LOCAL_URL = 'http://localhost:8080/';
+const localHint = (st) => (st.state === 'off' && FROM_WEB_ON_PC
+  ? ` · ${T(`On this PC the browser does not let a website reach Qwen and the STaM library. Open the checker from the PC program: <a href="${LOCAL_URL}">${LOCAL_URL}</a> (start-ubuntu.sh).`, `במחשב הזה הדפדפן לא מרשה לאתר מהאינטרנט להתחבר ל־Qwen ולספריית סת״ם. פתח את הבודק דרך תוכנת המחשב: <a href="${LOCAL_URL}">${LOCAL_URL}</a> (start-ubuntu.sh).`)}`
+  : '');
 async function showAiReport() {
   const el = $('aiReportLine'); if (!el) return;
   const st = await aiStatus();
   const n = ((current && current.issues) || []).filter((is) => is.rules && is.rules.length).length;
-  el.innerHTML = `🤖 ${T('Local AI', 'בינה מקומית')}: ${aiStateHtml(st)}${n ? ` · ${T(`${n} places match your rules (📏)`, `${n} מקומות מתאימים לכללים שלך (📏)`)}` : ''}${st.state === 'ok' ? '' : ` · ${T('your explanations are kept and learned when it is connected', 'ההסברים שלך נשמרים וייּלמדו כשהיא תתחבר')}`}`;
+  el.innerHTML = `🤖 ${T('Local AI', 'בינה מקומית')}: ${aiStateHtml(st)}${n ? ` · ${T(`${n} places match your rules (📏)`, `${n} מקומות מתאימים לכללים שלך (📏)`)}` : ''}${st.state === 'ok' ? '' : ` · ${T('your explanations are kept and learned when it is connected', 'ההסברים שלך נשמרים וייּלמדו כשהיא תתחבר')}`}${localHint(st)}`;
 }
 async function showAiSection() {
   const st = await aiStatus(true);
@@ -2129,7 +2138,7 @@ async function showAiSection() {
     : st.state === 'nomodel' ? T(`Ollama is running but the model ${st.model} is not downloaded. Press "Install the AI".`, `Ollama פועל אבל המודל ${st.model} לא הורד. לחץ "התקן בינה מלאכותית".`)
       : st.why === 'origin' ? T('Ollama is running but does not allow this site yet. Press "Install the AI" and open the file once (it sets OLLAMA_ORIGINS).', 'Ollama פועל אבל עוד לא מרשה לאתר הזה להתחבר. לחץ "התקן בינה מלאכותית" ופתח את הקובץ פעם אחת (הוא מגדיר את OLLAMA_ORIGINS).')
         : T('Not connected: the app works as before. Your explanations are kept and turned into rules when Qwen is connected.', 'לא מחובר: האפליקציה עובדת כרגיל. ההסברים שלך נשמרים ויהפכו לכללים כש־Qwen יתחבר.');
-  $('aiInfo').innerHTML = `${aiStateHtml(st)} ${escapeHtml(why)}${wait ? `<br>${T(`${wait} explanations are waiting for Qwen.`, `${wait} הסברים ממתינים ל־Qwen.`)}` : ''}`;
+  $('aiInfo').innerHTML = `${aiStateHtml(st)} ${escapeHtml(why)}${localHint(st)}${wait ? `<br>${T(`${wait} explanations are waiting for Qwen.`, `${wait} הסברים ממתינים ל־Qwen.`)}` : ''}`;
   $('aiInstall').hidden = st.state === 'ok';
   const rules = await getRules();
   const box = $('aiRules'); box.innerHTML = '';
@@ -2402,7 +2411,7 @@ let explainJob = 0;
 function showAiWhy(li, is) {
   const el = li.querySelector('.ai-why'); if (!el) return;
   el.textContent = is.aiWhy ? `🤖 ${is.aiWhy}${is.aiLevel ? ` · ${[, T('light', 'קל'), T('not clear', 'לא ברור'), T('serious', 'חמור')][is.aiLevel]}` : ''}` : '';
-  if (is.aiWhy && is.aiSrc) { const s = document.createElement('span'); s.className = 'ai-src'; s.textContent = `📖 ${sourceText(is.aiSrc)}: «${is.aiSrc.text}»`; el.appendChild(s); }
+  if (is.aiWhy && is.aiSrc) { const s = document.createElement('span'); s.className = 'ai-src no-finals'; s.textContent = `📖 ${sourceText(is.aiSrc)}: «${is.aiSrc.text}»`; el.appendChild(s); }
 }
 const isRed = (is) => !is.answer && !is.okLike;
 const EXPLAIN_AUTO = 6; // Qwen explains this many red places by itself after a check; any other one when the sofer opens it
