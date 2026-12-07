@@ -46,5 +46,17 @@ export async function letterRules(letter, issue) {
   return r;
 }
 
+/** Can the library be reached now (directly on the PC, or through the PC program)? */
+export async function stamOnline() {
+  if (Date.now() < offUntil) return false;
+  if (ON_PC || DESKTOP) {
+    const c = new AbortController(); const t = setTimeout(() => c.abort(), 3000);
+    try { if ((await fetch(`${STAM_URL}/api/status`, { signal: c.signal, cache: 'no-store' })).ok) return true; } catch { /* not on this computer */ } finally { clearTimeout(t); }
+  }
+  const s = await getSettings();
+  if (s.code && s.role !== 'helper') { try { return !!(await (await pcRequest('/api/stam/letter?k=%D7%90', { timeout: 5000 })).json()).letter; } catch { /* PC or library off */ } }
+  return false;
+}
+
 /** "קסת הסופר, סימן ה' סעיף ב'" */
 export const sourceText = (h) => (h ? `${h.title}, ${String(h.label || '').replace(/ · /g, ', ')}` : '');

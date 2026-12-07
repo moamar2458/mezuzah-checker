@@ -32,7 +32,7 @@ import { aiStatus, learnFromWords as aiLearn, workQueue, getRules, deleteRule, p
 import { checkShape, joinCheck } from './ai-features.js';
 import { stitchParts, joinImage } from './stitch.js';
 import { explainSpot, askSpot, guessLetter, customerSummary, reminderText, findConflicts, whichCustomer, helpAnswer } from './ai-features.js';
-import { letterRules, sourceText } from './stam-lib.js';
+import { letterRules, sourceText, stamOnline } from './stam-lib.js';
 import { KIND_WORDS } from './level.js';
 import { guessQuad, partImage } from './frame.js';
 import { findLightSpots } from './lightcheck.js';
@@ -1581,7 +1581,7 @@ function focusIssue(k, scrollPage = true) {
   centerOn(is.x / current.w, is.y / current.h);
   showProblemPos();
   if (scrollPage) $('canvasWrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
-  if (is && isRed(is) && !is.aiWhy && !is.aiTried) explainSpots(current); // Qwen explains this place next
+  if (is && isRed(is) && (!is.aiWhy || !is.aiLib) && !is.aiTried) explainSpots(current); // Qwen explains this place next
 }
 
 // ---------- big zoom of one marked place, from the full-resolution photo ----------
@@ -2449,7 +2449,9 @@ const EXPLAIN_AUTO = 6; // Qwen explains this many red places by itself after a 
 async function explainSpots(res) {
   const job = ++explainJob;
   if (!res || !res.issues || !(await aiOk())) return;
-  const waiting = (is) => isRed(is) && !is.aiWhy && !is.aiTried;
+  // a place Qwen explained while the סת"ם library was not reachable is asked again (with the halachot) once it is
+  const libOn = await stamOnline();
+  const waiting = (is) => isRed(is) && !is.aiTried && (!is.aiWhy || (libOn && !is.aiLib && (is.expect || is.label)));
   const todo = res.issues.filter(waiting);
   if (!todo.length) return;
   const rules = await getRules();
@@ -2471,6 +2473,7 @@ async function explainSpots(res) {
         halachot: (lr && lr.rules) || [], like: (lr && lr.like) || [] });
       is.aiWhy = r.why; is.aiLevel = r.level;
       is.aiSrc = r.halacha ? { text: r.halacha.text, title: r.halacha.title, label: r.halacha.label } : null;
+      is.aiLib = !!lr; // asked with the library's halachot (or the library had none for this kind)
     } catch { is.aiTried = true; if (!(await aiOk())) break; }
     n++;
     for (const li of $('issueList').children) if (li._is === is) showAiWhy(li, is);

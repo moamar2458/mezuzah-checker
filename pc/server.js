@@ -588,6 +588,12 @@ async function startStam() {
     await new Promise((r) => setTimeout(r, 300));
   }
 }
+// every 30 seconds: if the library stopped (closed by someone, or the copy that was running went away), open it again
+setInterval(async () => {
+  if (stamChild || !STAM_DIR) return;
+  try { if ((await fetch(`${STAM}/api/status`, { signal: AbortSignal.timeout(2000) })).ok) return; } catch { /* not running */ }
+  startStam();
+}, 30000).unref();
 function stopStam() { if (stamChild) { try { stamChild.kill(); } catch { /* gone */ } stamChild = null; } }
 process.on('exit', stopStam);
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { stopStam(); process.exit(0); });
