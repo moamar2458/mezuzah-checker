@@ -14,7 +14,8 @@ export function markColor(is) {
 
 /**
  * Draw the marks over an image already painted on ctx (image size w×h):
- * a thin circle around the letter, a small circle on the exact place, an arrow pointing to it, and the number.
+ * a thin circle around the letter, a small circle on the exact place, an arrow pointing to it, and the number
+ * (with ✓ / ✗ / ★ after it when the sofer answered).
  * The selected mark also shows its short reason.
  */
 export function paintIssues(ctx, w, issues, sel = -1, show = null) {
@@ -44,14 +45,18 @@ export function paintIssues(ctx, w, issues, sel = -1, show = null) {
       ctx.closePath(); ctx.fillStyle = color; ctx.fill();
       tx = ax + lw; ty = ay - lw;
     }
+    // the number; a place that has an answer also shows it (✓ kosher, ✗ not kosher, ★ mehudar problem) – not only by colour
+    const v = is.answer && is.answer.verdict;
+    const num = `${k + 1}${v ? (v === 'kosher' ? '✓' : v === 'pasul' ? '✗' : '★') : ''}`;
     ctx.font = `bold ${fs}px system-ui, sans-serif`;
-    ctx.lineWidth = 4; ctx.strokeStyle = '#fff'; ctx.strokeText(String(k + 1), tx, ty);
-    ctx.fillStyle = color === '#ffcc00' ? '#b08800' : color; ctx.fillText(String(k + 1), tx, ty);
+    const numW = ctx.measureText(num).width;
+    ctx.lineWidth = 4; ctx.strokeStyle = '#fff'; ctx.strokeText(num, tx, ty);
+    ctx.fillStyle = color === '#ffcc00' ? '#b08800' : color; ctx.fillText(num, tx, ty);
     if (on && is.why) {
       // the short reason, on a white label next to the number
       ctx.font = `bold ${fs * 0.9}px system-ui, sans-serif`;
       const txt = is.why, tw = ctx.measureText(txt).width, pad = fs * 0.3;
-      const bx = Math.min(w - tw - pad * 2, tx + fs * 1.4), by = ty - fs * 0.9;
+      const bx = Math.min(w - tw - pad * 2, tx + Math.max(fs * 1.4, numW + fs * 0.4)), by = ty - fs * 0.9;
       ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(bx, by - pad, tw + pad * 2, fs * 1.1 + pad * 2);
       ctx.strokeStyle = '#b08800'; ctx.lineWidth = 2; ctx.strokeRect(bx, by - pad, tw + pad * 2, fs * 1.1 + pad * 2);
       ctx.fillStyle = '#111'; ctx.textBaseline = 'top'; ctx.fillText(txt, bx + pad, by); ctx.textBaseline = 'alphabetic';

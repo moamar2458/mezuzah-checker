@@ -645,3 +645,186 @@ select { max-width: 100%; }
 .home-top .gear svg { width: 18px; height: 18px; }
 .item-pick { flex: 3; margin: 0; min-width: 0; }
 .item-pick input { box-sizing: border-box; }
+
+/* =====================================================================================================
+   1.0.23: the bottom buttons row, "עוד" (a short list instead of one long settings page), recent checks
+   on the home page, the places page with the picture always in view, and three looks (see the end).
+   ===================================================================================================== */
+:root { --on-mark: #fff; }
+
+/* ---------- the bottom buttons row: בדיקה · עבודות · לקוחות · עוד ---------- */
+.tab-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: flex; justify-content: center; background: var(--card); border-top: 1.5px solid var(--edge); padding-bottom: env(safe-area-inset-bottom); }
+.tab-bar[hidden] { display: none; }
+.tab-bar button { position: relative; flex: 1 1 0; max-width: 190px; min-height: 58px; border: 0; border-radius: 0; background: none; flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.tab-bar button:hover { background: none; color: var(--ink); }
+.tab-bar button.on { color: var(--ink); font-weight: 800; }
+.tab-bar button.on::before { content: ''; position: absolute; top: -1.5px; left: 22%; right: 22%; height: 3px; background: var(--accent); border-radius: 0 0 3px 3px; }
+.tab-bar .badge { position: absolute; top: 4px; inset-inline-start: calc(50% + 8px); margin: 0; padding: 0 6px; font-size: 11px; line-height: 1.5; color: #fff; }
+.tab-bar .badge[hidden] { display: none; }
+body.has-tabs main { padding-bottom: calc(86px + env(safe-area-inset-bottom)); }
+body.has-tabs .toast { bottom: calc(72px + env(safe-area-inset-bottom)); }
+@media print { .tab-bar { display: none; } }
+
+/* ---------- "עוד": pages and setting groups as short rows ---------- */
+.more-menu h3 { margin: 18px 4px 8px; }
+.more-menu h3:first-child { margin-top: 4px; }
+.more-list, .recent-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; background: var(--card); border: 1.5px solid var(--edge); border-radius: 3px; overflow: hidden; }
+.more-row, .recent-row { display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; min-height: 60px; padding: 10px 12px; border: 0; border-radius: 0; background: none; text-align: start; }
+.more-row + .more-row, .recent-list li + li { border-top: 1px solid var(--line); }
+.more-row svg { flex: none; }
+.mr-txt, .rc-txt { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+.more-row .t-title { font-size: 17px; }
+.more-row .t-title .badge { margin-inline-start: 6px; color: #fff; }
+.chev { flex: none; font-style: normal; font-size: 24px; line-height: 1; color: var(--muted); }
+.set-grp > :first-child { margin-top: 4px; }
+.set-grp > label:not(.field):not(.ok-switch) { display: block; }
+.set-grp input[type=range] { width: 100%; }
+.look-pick { margin: 6px 0 16px; }
+.look-opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.look-opts button { flex-direction: column; gap: 6px; padding: 10px 6px; min-height: 92px; font-size: 14px; }
+.look-opts button.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+.look-opts button.on span::before { content: '✓ '; }
+.lk { display: block; width: 100%; max-width: 120px; height: 44px; border-radius: 6px; border: 1px solid rgba(128,128,128,.55); }
+.lk-klaf { background: linear-gradient(90deg, #F1E6CC 0 62%, #1E1914 62% 100%); }
+.lk-dark { background: linear-gradient(90deg, #16181B 0 62%, #E3B656 62% 100%); }
+.lk-light { background: linear-gradient(90deg, #FFFFFF 0 62%, #2457C5 62% 100%); }
+#setDarkRow[hidden] { display: none; }
+
+/* ---------- the home page: recent checks under the big button ---------- */
+.recent { margin: 0 0 14px; }
+.recent-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 2px 6px; }
+.recent-head h3 { margin: 0; }
+.recent-row { min-height: 56px; padding: 8px 12px; gap: 10px; }
+.rc-txt b { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rc-txt .small { font-size: 13px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rc-st { flex: none; font-size: 13px; font-weight: 700; padding: 2px 9px; border-radius: 999px; color: var(--muted); }
+.rc-st:empty { display: none; }
+.rc-st.k { background: var(--ok-bg); color: var(--ok); } .rc-st.p { background: var(--red-bg); color: var(--red); } .rc-st.m, .rc-st.w { background: var(--warn-bg); color: var(--warn); }
+.ask-row { display: flex; width: 100%; align-items: center; justify-content: flex-start; gap: 12px; text-align: start; min-height: 60px; padding: 10px 12px; margin: 0 0 12px; }
+.ask-row svg { flex: none; }
+.ask-row .t-title { width: auto; font-size: 17px; }
+.ask-row .t-sub { margin-inline-start: auto; text-align: end; }
+
+/* ---------- the places page: the klaf picture is always in front of the eyes ----------
+   The page is exactly one screen high: the picture (and the numbers of the places) stay, only the part under them
+   scrolls. A phone shows one place at a time under the picture; a PC shows the picture beside the whole list. */
+body[data-screen="report"] { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+body[data-screen="report"] > header { flex: none; }
+body[data-screen="report"] > main { flex: 1 1 auto; min-height: 0; width: 100%; max-width: 1500px; padding: 0; display: flex; flex-direction: column; }
+body[data-screen="report"] #report { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+body[data-screen="report"] .page-bar { flex: none; margin-top: 0; }
+.rep-grid { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.rep-pic { flex: none; display: flex; flex-direction: column; min-width: 0; padding: 6px 10px 0; }
+.rep-pic .for-line { margin: 0 0 4px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rep-pic .for-line:empty { display: none; }
+.rep-canvas { position: relative; }
+.rep-canvas .canvas-wrap { height: clamp(170px, 36dvh, 440px); }
+.rep-zoom { position: absolute; left: 6px; bottom: 6px; display: flex; align-items: center; gap: 4px; padding: 3px; font-size: 12px; background: color-mix(in srgb, var(--card) 90%, transparent); border: 1px solid var(--line); border-radius: 6px; }
+.rep-zoom button { min-height: 0; height: 32px; min-width: 32px; padding: 0 8px; font-size: 18px; line-height: 1; }
+.rep-zoom #zoomAll { font-size: 13px; }
+.rep-zoom #zoomLbl { min-width: 40px; text-align: center; color: var(--ink); }
+.pill-bar { flex: none; display: flex; gap: 7px; overflow-x: auto; padding: 8px 6px; scrollbar-width: none; }
+.pill-bar::-webkit-scrollbar { display: none; }
+.pill-bar[hidden] { display: none; }
+.pill { flex: none; min-width: 40px; height: 40px; min-height: 0; padding: 0 9px; border-radius: 999px; font-weight: 800; font-size: 15px; background: var(--card); border: 2px solid var(--red); color: var(--red); }
+.pill:hover { background: var(--card); }
+.pill.okl { border-color: var(--ok); color: var(--ok); }
+.pill.k, .pill.k:hover { background: var(--ok); border-color: var(--ok); color: var(--on-mark); }
+.pill.p, .pill.p:hover { background: var(--red); border-color: var(--red); color: var(--on-mark); }
+.pill.m, .pill.m:hover { background: var(--warn); border-color: var(--warn); color: var(--on-mark); }
+.pill.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4.5px var(--ink); }
+.rep-side { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 10px 14px; }
+.rep-side .issues { margin: 0; }
+.rep-side .cat-bar { margin: 2px 0 8px; }
+.rep-more { margin: 10px 0; padding: 0 12px; background: var(--card); border: 1.5px solid var(--edge); border-radius: 3px; }
+.rep-more[open] { padding-bottom: 10px; }
+.rep-more .report-bars { margin-top: 0; }
+.rep-done { border-inline-start: 6px solid var(--ok) !important; color: var(--ok); font-weight: 700; }
+.rep-end { margin: 10px 0 0; }
+.rep-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1.5px solid var(--edge); }
+.rep-foot button { min-height: 48px; padding: 6px 10px; font-weight: 700; white-space: nowrap; }
+.rep-foot #probPrev, .rep-foot #probNext { flex: 1 1 0; }
+.rep-foot #certBtn { flex: 1.15 1 0; }
+#probPos { flex: none; display: flex; flex-direction: column; align-items: center; min-width: 62px; line-height: 1.15; text-align: center; }
+#probPos b { font-size: 16px; color: var(--ink); }
+#probPos span { font-size: 12px; }
+.issues li .zoom-spot { flex: none; align-self: flex-start; min-height: 0; height: 32px; padding: 0 8px; font-size: 13px; }
+.issues li.empty { cursor: default; border-inline-start-color: var(--line); }
+.issues li.ans-k { border-inline-start-color: var(--ok); } .issues li.ans-k .num { background: var(--ok); border-color: var(--ok); }
+.issues li.ans-m { border-inline-start-color: var(--warn); } .issues li.ans-m .num { background: var(--warn); border-color: var(--warn); }
+.issues li.ans-k.sel { background: var(--ok-bg); } .issues li.ans-m.sel { background: var(--warn-bg); }
+@media (max-width: 899px) {
+  /* a phone: one place at a time under the picture, with big answer buttons */
+  #issueList li:not(.sel):not(.empty) { display: none; }
+  #issueList li.sel { margin: 2px 0 8px; }
+  #issueList .answer button:not(.mic) { flex: 1 1 28%; min-height: 50px; padding: 6px 4px; font-size: 16px; }
+  #issueList .answer input { flex: 1 1 60%; min-height: 46px; }
+  #issueList .answer .ok-msg { flex: 1 1 100%; }
+  #issueList .answer .ok-msg:empty { display: none; }
+  /* the answers come right under the picture: the notes about the photo and the kinds go under the place */
+  .rep-side { display: flex; flex-direction: column; }
+  .rep-side > * { flex: none; }
+  .rep-side > .rep-done { order: 1; margin: 2px 0 8px; } .rep-side > .issues { order: 2; }
+  .rep-side > #qualityBox { order: 3; } .rep-side > .ai-changes { order: 4; } .rep-side > .cat-bar { order: 5; margin-top: 8px; }
+  .rep-side > .rep-more { order: 6; } .rep-side > .rep-end { order: 7; } .rep-side > .disclaimer { order: 8; }
+  #qualityBox .note.bad { border-width: 2px; }
+}
+@media (max-width: 520px) {
+  /* a phone: one short top bar on the places page (no title line), so the place and its answers fit under the picture */
+  body[data-screen="report"] header { flex-wrap: nowrap; min-height: 0; padding-top: max(6px, env(safe-area-inset-top)); padding-bottom: 6px; padding-left: 16px; }
+  body[data-screen="report"] header h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  body[data-screen="report"] header .lang-btn { display: none; }
+  body[data-screen="report"] .home-top-btn { top: calc(max(6px, env(safe-area-inset-top)) + 2px); }
+}
+@media (min-width: 900px) {
+  /* a PC: the picture on one side (as big as the window allows), the whole list on the other */
+  .rep-grid { flex-direction: row; }
+  .rep-pic { flex: 1.35 1 0; min-height: 0; padding: 10px 12px 4px; }
+  .rep-canvas { flex: 1 1 0; min-height: 0; display: flex; }
+  .rep-canvas .canvas-wrap { flex: 1 1 0; min-width: 0; height: auto; }
+  .pill-bar { flex-wrap: wrap; max-height: 104px; overflow-y: auto; }
+  .rep-side { flex: 1 1 0; min-width: 340px; max-width: 580px; padding: 10px 12px 14px; border-inline-start: 1px solid var(--line); }
+  #issueList li { scroll-margin: 8px; }
+  .rep-foot { justify-content: center; }
+  .rep-foot #probPrev, .rep-foot #probNext, .rep-foot #certBtn { flex: 0 1 190px; }
+}
+
+/* =====================================================================================================
+   The three looks (Settings → כללי → המראה של האפליקציה). No choice = the klaf look above, as always.
+   "dark": dark with gold.  "light": light and clean, rounder, no serif.
+   ===================================================================================================== */
+:root[data-look="dark"] { --bg: #16181B; --card: #22252A; --ink: #F3EFE7; --muted: #A8A295; --line: #33373E; --edge: #4B515A; --paper: #2B2F35;
+  --primary: #E3B656; --primary-ink: #1B1406; --red: #F27E73; --ok: #74C685; --warn: #F0A458; --accent: #E3B656;
+  --red-bg: #3A2321; --ok-bg: #1D2F23; --warn-bg: #36291A; --sub: #8B8577; --on-mark: #16181B; color-scheme: dark; }
+:root[data-look="light"] { --bg: #F5F6F8; --card: #FFFFFF; --ink: #111827; --muted: #5C6672; --line: #E3E7EC; --edge: #CFD5DC; --paper: #ECEFF3;
+  --primary: #111827; --primary-ink: #FFFFFF; --red: #C9342A; --ok: #1B7F46; --warn: #A86A12; --accent: #2457C5;
+  --red-bg: #FBE6E3; --ok-bg: #E4F3EA; --warn-bg: #FBF0D6; --sub: #C9CFD8; --on-mark: #fff; color-scheme: light;
+  --serif: 'Assistant', system-ui, -apple-system, 'Segoe UI', sans-serif; }
+:root[data-look] header { border-bottom: 1px solid var(--line); }
+:root[data-look] .home-frame { display: none; }
+:root[data-look="light"] .orn { display: none; }
+:root[data-look] button, :root[data-look] .button, :root[data-look] .file-btn { border-width: 1px; border-radius: 10px; }
+:root[data-look] .tab-bar button, :root[data-look] .more-row, :root[data-look] .recent-row { border-radius: 0; }
+:root[data-look] .pill { border-radius: 999px; border-width: 2px; }
+:root[data-look] input, :root[data-look] select, :root[data-look] textarea, :root[data-look] .search, :root[data-look] .grow { border-width: 1px !important; border-radius: 10px !important; }
+:root[data-look] input[type=checkbox], :root[data-look] input[type=radio], :root[data-look] input[type=range] { accent-color: var(--accent); }
+:root[data-look] .note, :root[data-look] .item-card, :root[data-look] .pick-list li, :root[data-look] .reminder, :root[data-look] .cust-ev, :root[data-look] .receipt-box, :root[data-look] .ai-changes, :root[data-look] .conflict,
+:root[data-look] .level-box, :root[data-look] .style-box, :root[data-look] .rules-list > div, :root[data-look] .stats-grid div, :root[data-look] .summary div, :root[data-look] .lib-counts div, :root[data-look] .spot-list .spot,
+:root[data-look] .verdicts label, :root[data-look] .st-card, :root[data-look] .review-panel, :root[data-look] .ai-answer, :root[data-look] .more-list, :root[data-look] .recent-list, :root[data-look] .rep-more { border-width: 1px; border-radius: 12px; }
+:root[data-look] .note.warn, :root[data-look] .ai-changes, :root[data-look] .conflict, :root[data-look] .note.bad, :root[data-look] .ai-answer, :root[data-look] .rep-done { border-inline-start-width: 6px; }
+:root[data-look] .issues li { border-width: 1px; border-inline-start-width: 6px; border-radius: 12px; }
+:root[data-look] .issues li.expect-miss { border-inline-start-width: 10px; }
+:root[data-look] .hero { border-radius: 16px; box-shadow: none; }
+:root[data-look] .toast { border-radius: 12px; box-shadow: 0 6px 22px rgba(0,0,0,.35); }
+:root[data-look] .canvas-wrap, :root[data-look] .parts-joined, :root[data-look] .parts-strip figure { border-width: 1px; border-radius: 12px; }
+:root[data-look] .zoom-card, :root[data-look] .spot-card { border: 1px solid var(--edge); border-radius: 16px; box-shadow: 0 12px 44px rgba(0,0,0,.4); }
+:root[data-look] .tab-bar, :root[data-look] .rep-foot { border-top-width: 1px; border-top-color: var(--line); }
+:root[data-look] .parts-cam { border-top: 1px solid var(--line); }
+:root[data-look="dark"] .zoom-box, :root[data-look="dark"] .spot-box { background: rgba(0,0,0,.72); }
+:root[data-look="dark"] .hero small { color: color-mix(in srgb, var(--primary-ink) 78%, transparent); }
+:root[data-look="dark"] #zkProblem.sel, :root[data-look="dark"] .answer button.on.p, :root[data-look="dark"] .answer button.on.m, :root[data-look="dark"] .issues li .num, :root[data-look="dark"] .issues .expect-tag, :root[data-look="dark"] .badge { color: var(--on-mark); }
+:root[data-look="dark"] .tab-bar button.on, :root[data-look="light"] .tab-bar button.on { color: var(--accent); }
+:root[data-look="light"] .hero { background: var(--accent); }
+:root[data-look="light"] .hero small { color: rgba(255,255,255,.85); }
+:root[data-look="light"] .home-title .brand { letter-spacing: 0; font-weight: 800; }
+:root[data-look="light"] .more-list, :root[data-look="light"] .recent-list, :root[data-look="light"] .hero, :root[data-look="light"] .issues li { box-shadow: 0 1px 2px rgba(17,24,39,.06); }

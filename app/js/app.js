@@ -57,7 +57,7 @@ const TITLES = {
   who: T('Who is this check for?', 'עבור מי הבדיקה?'), customers: T('Customers & reminders', 'לקוחות ותזכורות'), customer: T('Customer', 'לקוח'), compare: T('Before / after', 'לפני / אחרי'), cert: T('Result & certificate', 'תוצאה ותעודה'),
   frame: T('Check the frame', 'בדיקת המסגרת'), spotfix: T('Spot check after a fix', 'בדיקת מזוזה נקודתית'), light: T('Light-through check', 'בדיקה מול האור'),
   kind: T('Which check?', 'איזו בדיקה?'), trash: T('Recycle bin', 'פח אשפה'),
-  rules: T('Rules Qwen learned', 'הכללים ש־Qwen למד'), settings: T('Settings', 'הגדרות'), parts: T('Photograph in parts', 'צילום בחלקים'), student: T('Student learning', 'לימוד לתלמיד'), stats: T('Statistics', 'סטטיסטיקה'), jobs: T('Jobs', 'עבודות'),
+  rules: T('Rules Qwen learned', 'הכללים ש־Qwen למד'), settings: T('More', 'עוד'), parts: T('Photograph in parts', 'צילום בחלקים'), student: T('Student learning', 'לימוד לתלמיד'), stats: T('Statistics', 'סטטיסטיקה'), jobs: T('Jobs', 'עבודות'),
 };
 
 let state = { mode: 'check', refText: MEZUZAH_TEXT, refConfirmed: false, modelJson: null, sens: 0.15, target: null };
@@ -95,6 +95,8 @@ function show(id, push = true) {
   if (id !== 'report') voiceStop();
   $('title').textContent = TITLES[id] || '';
   document.body.dataset.screen = id;
+  syncTabs(id);
+  if (id === 'settings') openGrp(setGrp, false);
   $('backBtn').hidden = id === 'home';
   window.scrollTo(0, 0);
   const enter = ENTER()[id];
@@ -111,8 +113,39 @@ function goBack() {
   const box = openBox();
   if (box) { $(BOX_CLOSE[box.id]).click(); if (!box.hidden) box.hidden = true; syncGuard(); return; }
   if (curScreen() === 'home') return;
+  if (curScreen() === 'settings' && setGrp) { openGrp(null); return; }
   show(stack.pop() || 'home', false);
 }
+// ---------- the bottom buttons row (בדיקה · עבודות · לקוחות · עוד) ----------
+// shown on the main pages; hidden in the middle of a check (camera, frame, places, result…), where it would be in the way
+const TAB_PAGES = { home: 'home', jobs: 'jobs', customers: 'customers', customer: 'customers', settings: 'settings', history: 'settings', review: 'settings', library: 'settings', reference: 'settings', rules: 'settings', stats: 'settings', student: 'settings', trash: 'settings' };
+function syncTabs(id) {
+  const tab = TAB_PAGES[id] || '';
+  $('tabBar').hidden = !tab;
+  document.body.classList.toggle('has-tabs', !!tab);
+  for (const b of $('tabBar').children) { const on = b.dataset.tab === tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+}
+$('tabBar').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tab]'); if (!b) return;
+  const id = b.dataset.tab;
+  for (const x of Object.keys(BOX_CLOSE)) if (!$(x).hidden) { $(BOX_CLOSE[x]).click(); $(x).hidden = true; }
+  if (id === 'settings') setGrp = null; // "עוד" always opens on its short list
+  if (id === 'home') { show('home', false); return; }
+  stack.length = 0; show(id, false);
+  stack.length = 0; stack.push('home'); saveNav(); // a main page: "back" goes to the home page
+});
+// ---------- "עוד": a short list of pages and of setting groups; each group opens as its own page ----------
+let setGrp = null;
+const GRP_NAMES = { check: ['Checking', 'בדיקה'], cust: ['Customers and business', 'לקוחות ועסק'], pc: ['The PC, the scanner and Qwen', 'המחשב, הסורק ו־Qwen'], backup: ['Backup', 'גיבוי'], general: ['General', 'כללי'], trash: ['Recycle bin and starting again', 'פח אשפה והתחלה מחדש'] };
+function openGrp(g, scroll = true) {
+  setGrp = g && GRP_NAMES[g] ? g : null;
+  $('moreMenu').hidden = !!setGrp;
+  for (const d of document.querySelectorAll('#settings .set-grp')) d.hidden = d.dataset.grp !== setGrp;
+  if (curScreen() !== 'settings') return;
+  $('title').textContent = setGrp ? T(...GRP_NAMES[setGrp]) : TITLES.settings;
+  if (scroll) window.scrollTo(0, 0);
+}
+$('moreMenu').addEventListener('click', (e) => { const b = e.target.closest('[data-grp]'); if (b) { openGrp(b.dataset.grp); syncGuard(); } });
 // The browser's own back button: while a page other than the main page (or a box) is open, one extra entry is kept in
 // the browser history. Pressing back takes that entry away, and the app goes one page back instead of leaving.
 let guard = !!(history.state && history.state.mz);
@@ -426,7 +459,7 @@ async function syncText() {
   const s = await getSettings();
   const st = (await db.get('syncStatus')) || {};
   const waiting = await db.count('outbox');
-  if (!s.code) return T('PC sync is off (Settings → PC sync).', 'הסנכרון עם המחשב כבוי (הגדרות ← סנכרון עם המחשב).');
+  if (!s.code) return T('PC sync is off (More → The PC, the scanner and Qwen).', 'הסנכרון עם המחשב כבוי (עוד ← המחשב, הסורק ו־Qwen).');
   const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? T('just now', 'עכשיו') : m < 60 ? T(`${m} min ago`, `לפני ${m} דק׳`) : T(`${Math.round(m / 60)} h ago`, `לפני ${Math.round(m / 60)} שע׳`); };
   const last = await db.get('lastSync');
   let txt = st.state === 'ok' ? `${T('PC: synced', 'מחשב: סונכרן')} ${ago(st.at)}${s.role === 'helper' ? T(' (helper: only letters are shared)', ' (עוזר: רק אותיות משותפות)') : ''}` : st.state === 'error' ? `${T('PC', 'מחשב')}: ${st.message}` : `${T('PC: not reachable now', 'מחשב: לא זמין כרגע')}${last ? ` (${T('last sync', 'סנכרון אחרון')} ${ago(last)})` : ''}`;
@@ -445,6 +478,7 @@ async function refreshHome() {
   const [nSamples, nReview, nScans] = await Promise.all([db.count('samples'), db.count('review'), db.count('scans')]);
   $('reviewCount').textContent = nReview;
   $('reviewCount').hidden = !nReview;
+  $('moreCount').textContent = nReview; $('moreCount').hidden = !nReview; // letters waiting in "אותיות לבדיקה", inside "עוד"
   let model = T('No AI model yet: checks use the known text and letter shapes.', 'אין עדיין מודל בינה: הבדיקות משתמשות בנוסח הידוע ובצורות האותיות.');
   if (state.modelJson) {
     try {
@@ -462,7 +496,7 @@ async function refreshHome() {
   $('dueBanner').onclick = () => show('customers');
   $('pcLink').hidden = location.hostname === 'moamar2458.github.io';
   { const now = Date.now(), h = hebDate(now); $('homeDate').innerHTML = `${h ? `${escapeHtml(h.replace(/^(\S+) ב/, '$1 '))}<br>` : ''}${plainDate(now)}`; }
-  showAiLine(); showDaily(); showResume(); showJobBanner(); showBackupNote();
+  showAiLine(); showDaily(); showResume().then(showRecent); showJobBanner(); showBackupNote();
   $('homeStatus').innerHTML = `${T(`Library: <b>${nSamples}</b> sure letters · <b>${nReview}</b> to review · <b>${nScans}</b> mezuzot checked`, `ספרייה: <b>${nSamples}</b> אותיות בטוחות · <b>${nReview}</b> לבדיקה · <b>${nScans}</b> מזוזות נבדקו`)}<br>${model}<br><span id="syncLine"></span>`;
   showSyncStatus();
 }
@@ -1185,7 +1219,8 @@ $('cmpBtn').onclick = openCompare;
 
 // ---------- report ----------
 let zoom = 1, current = null;
-function drawReport(res, sel = -1) {
+const WIDE = matchMedia('(min-width: 900px)'); // the places page: picture beside the list (a PC) or above one place (a phone)
+function drawReport(res, sel = selK) {
   const cv = $('reportCanvas');
   cv.width = res.w; cv.height = res.h;
   const ctx = cv.getContext('2d');
@@ -1226,9 +1261,9 @@ function fillCatBar() {
   }
 }
 function applyCat() {
-  fillCatBar(); drawReport(current);
+  fillCatBar();
   for (const [k, li] of [...$('issueList').children].entries()) if (current.issues[k]) li.hidden = !inCat(current.issues[k]);
-  showProblemPos();
+  syncPlaces(); drawReport(current);
 }
 
 function showReport(res, learned) {
@@ -1257,7 +1292,7 @@ function showReport(res, learned) {
   if (cmp) $('cmpBtn').textContent = cmp.result.ok
     ? `🔍 ${T('Before / after', 'לפני / אחרי')}: ${cmp.result.changes.length ? T(`${cmp.result.changes.length} letter${cmp.result.changes.length > 1 ? 's' : ''} changed`, `${cmp.result.changes.length} אותיות השתנו`) : T('no clear change', 'אין שינוי ברור')} ${T('since', 'מאז')} ${dateStr(cmp.prev.date)}`
     : `🔍 ${T('Before / after', 'לפני / אחרי')} (${dateStr(cmp.prev.date)})`;
-  if (!res.ok) { $('summary').innerHTML = ''; $('issueList').innerHTML = ''; setZoom(1); updatePageBar(); return; }
+  if (!res.ok) { $('summary').innerHTML = ''; $('issueList').innerHTML = ''; selK = -1; syncPlaces(); updatePageBar(); setZoom(1); return; }
   const s = res.stats;
   const cell = (n, label, bad) => `<div class="${bad && n ? 'bad' : ''}"><b>${n}</b>${label}</div>`;
   $('summary').innerHTML = [
@@ -1274,11 +1309,14 @@ function showReport(res, learned) {
   $('showOkN').textContent = nOk;
   showAiReport();
   showStyleBox();
-  explainSpots(res); showLevelBox(); fillIssueList(); fillCatBar(); showProblemPos();
-  voiceStop(); selK = -1; showScribeBox(); showChanges();
+  selK = -1; clearTimeout(nextTimer);
+  $('repMore').open = false;
+  explainSpots(res); showLevelBox(); fillIssueList(); fillCatBar();
+  voiceStop(); showScribeBox(); showChanges();
   drawReport(res); // the klaf picture right away (also for a check opened again from the list)
-  setZoom(1);
   updatePageBar();
+  setZoom(1);
+  $('report').querySelector('.rep-side').scrollTop = 0;
 }
 
 // ---------- the suggested level (only a suggestion: the sofer decides) ----------
@@ -1440,7 +1478,7 @@ function fillIssueList() {
   const res = current, list = $('issueList');
   list.innerHTML = '';
   $('answerHint').hidden = !res.issues.length;
-  if (!res.issues.length) list.innerHTML = `<li>${T('No places were marked. The sofer should still check the whole mezuzah.', 'לא סומנו מקומות. הסופר צריך בכל זאת לבדוק את כל המזוזה.')}</li>`;
+  if (!res.issues.length) list.innerHTML = `<li class="empty">${T('No places were marked. The sofer should still check the whole mezuzah.', 'לא סומנו מקומות. הסופר צריך בכל זאת לבדוק את כל המזוזה.')}</li>`;
   res.issues.forEach((is, k) => {
     const li = document.createElement('li');
     li.innerHTML = `<span class="num">${k + 1}</span><span class="body"><span class="why"></span><span class="full"></span><span class="saved-note" hidden></span></span>
@@ -1487,9 +1525,57 @@ function fillIssueList() {
       ans.appendChild(mic);
     }
     const ok = document.createElement('span'); ok.className = 'ok-msg'; ans.appendChild(ok);
+    { // the place big and sharp (the same box a second tap on the mark opens)
+      const z = document.createElement('button'); z.type = 'button'; z.className = 'zoom-spot'; z.textContent = T('🔍 Big', '🔍 הגדלה');
+      z.title = T('See this place big and sharp', 'לראות את המקום מוגדל וחד');
+      z.onclick = (e) => { e.stopPropagation(); selK = k; syncPlaces(); drawReport(current); openSpot(k); };
+      li.querySelector('.body').after(z);
+    }
+    for (const el of ans.querySelectorAll('input, .mic')) for (const ev of ['focus', 'pointerdown', 'input']) el.addEventListener(ev, () => clearTimeout(nextTimer)); // writing why: stay on this place
     li.hidden = !inCat(is);
     list.appendChild(li);
   });
+  syncPlaces();
+}
+/**
+ * The chosen place: its line in the list, its numbered button under the picture, the bottom bar.
+ * On a phone only the chosen place is shown under the picture, so there is always one chosen (the first without an answer).
+ */
+function syncPlaces() {
+  const issues = (current && current.issues) || [], ids = issues.length ? shownIdx() : [];
+  if (!ids.includes(selK)) selK = ids.length ? (ids.find((k) => isRed(issues[k])) ?? ids[0]) : -1;
+  for (const [i, li] of [...$('issueList').children].entries()) {
+    li.classList.toggle('sel', i === selK && !!issues.length);
+    const v = issues[i] && issues[i].answer && issues[i].answer.verdict;
+    li.classList.toggle('ans-k', v === 'kosher'); li.classList.toggle('ans-p', v === 'pasul'); li.classList.toggle('ans-m', v === 'mehudar');
+  }
+  const bar = $('pillBar'); bar.innerHTML = ''; bar.hidden = !ids.length;
+  for (const k of ids) {
+    const is = issues[k], v = is.answer && is.answer.verdict;
+    const b = document.createElement('button'); b.type = 'button';
+    b.className = `pill${v ? ` ${v === 'kosher' ? 'k' : v === 'pasul' ? 'p' : 'm'}` : is.okLike ? ' okl' : ''}${k === selK ? ' on' : ''}`;
+    b.textContent = `${k + 1}${v ? (v === 'kosher' ? '✓' : v === 'pasul' ? '✗' : '★') : ''}`;
+    b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', k === selK ? 'true' : 'false');
+    b.setAttribute('aria-label', `${T('Place', 'מקום')} ${k + 1}${v ? `: ${VERDICT_HE[v]}` : ''}`);
+    b.onclick = () => focusIssue(k);
+    bar.appendChild(b);
+  }
+  const on = bar.querySelector('.on');
+  if (on) { const r = on.getBoundingClientRect(), br = bar.getBoundingClientRect(); if (r.left < br.left || r.right > br.right || r.top < br.top || r.bottom > br.bottom) on.scrollIntoView({ block: 'nearest', inline: 'center' }); }
+  const left = ids.filter((k) => isRed(issues[k])).length;
+  const done = $('repDone'); done.hidden = !ids.length || left > 0;
+  if (!done.hidden) done.textContent = T('✓ Every place has an answer. Now you can go to the result.', '✓ כל המקומות נענו. עכשיו אפשר לעבור לתוצאה.');
+  showProblemPos();
+}
+/** After an answer: on to the next place that has no answer yet (a short moment later, so the saved answer is seen). */
+let nextTimer = 0;
+function nextUnanswered(k) {
+  clearTimeout(nextTimer);
+  const ids = shownIdx(), at = ids.indexOf(k);
+  const j = [...ids.slice(at + 1), ...ids.slice(0, Math.max(0, at))].find((x) => isRed(current.issues[x]));
+  if (j === undefined) return;
+  const res = current;
+  nextTimer = setTimeout(() => { if (current === res && !$('report').hidden && $('spotBox').hidden && selK === k && !rec) focusIssue(j); }, 900);
 }
 /**
  * Hebrew dictation into a text box (where the browser has speech recognition).
@@ -1577,6 +1663,8 @@ async function saveAnswer(is, k, verdict, li, why, fromUndo = false) {
   }
   drawReport(current, k);
   const okm = li.querySelector('.ok-msg'); okm.textContent = T('Saved ✓', 'נשמר ✓');
+  syncPlaces();
+  if (why === undefined && !fromUndo && !voice && k === selK) nextUnanswered(k); // a tap on an answer (not the words, not undo, not the voice reading)
   await refreshLevel();
 }
 
@@ -1622,8 +1710,14 @@ $('canvasWrap').addEventListener('wheel', (e) => {
   wrap.scrollLeft = fx * cv.clientWidth - mx; wrap.scrollTop = fy * cv.clientHeight - my;
 }, { passive: false });
 $('zoomIn').onclick = () => setZoom(zoom * 1.5);
-window.addEventListener('resize', () => { if (!$('report').hidden) setZoom(zoom); }); // still fits after the window changes
+window.addEventListener('resize', () => { // still fits after the window changes, and the chosen place stays in the middle
+  if ($('report').hidden) return;
+  setZoom(zoom);
+  const is = current && current.issues && current.issues[selK];
+  if (is && zoom > 1) centerOn(is.x / current.w, is.y / current.h);
+});
 $('zoomOut').onclick = () => setZoom(zoom / 1.5);
+$('zoomAll').onclick = () => setZoom(1);
 $('showBoxes').onchange = () => current && drawReport(current);
 $('showOk').onchange = async () => {
   showOk = $('showOk').checked; await db.set('showOk', showOk);
@@ -1644,25 +1738,29 @@ function stepProblem(d) {
   const ids = shownIdx(); if (!ids.length) return;
   const at = ids.indexOf(selK);
   const j = at < 0 ? (d > 0 ? 0 : ids.length - 1) : (at + d + ids.length) % ids.length;
-  focusIssue(ids[j], false);
+  focusIssue(ids[j]);
 }
 function showProblemPos() {
   const ids = current && current.issues ? shownIdx() : [];
   const at = ids.indexOf(selK);
-  $('probPos').textContent = ids.length ? (at >= 0 ? `${at + 1} / ${ids.length}` : T(`${ids.length} places`, `${ids.length} מקומות`)) : '';
-  $('probPrev').disabled = $('probNext').disabled = !ids.length;
+  const left = ids.filter((k) => isRed(current.issues[k])).length;
+  $('probPos').innerHTML = ids.length ? `<b>${at >= 0 ? `${at + 1} / ${ids.length}` : T(`${ids.length} places`, `${ids.length} מקומות`)}</b><span>${left ? T(`${left} left`, left === 1 ? 'נשאר אחד' : `נשארו ${left}`) : T('all answered', 'הכול נענה')}</span>` : '';
+  $('probPrev').disabled = $('probNext').disabled = ids.length < 2;
 }
 $('probNext').onclick = () => stepProblem(1);
 $('probPrev').onclick = () => stepProblem(-1);
-function focusIssue(k, scrollPage = true) {
+function focusIssue(k) {
   const is = current.issues[k];
+  clearTimeout(nextTimer);
   selK = k; markPos(k);
+  syncPlaces();
   drawReport(current, k);
-  for (const [i, li] of [...$('issueList').children].entries()) li.classList.toggle('sel', i === k);
   setZoom(Math.max(zoom, 3));
   centerOn(is.x / current.w, is.y / current.h);
-  showProblemPos();
-  if (scrollPage) $('canvasWrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  { // the line of this place: on a phone it is the only one shown (from its top); on a PC the list moves to it
+    const side = $('report').querySelector('.rep-side'), li = $('issueList').children[k];
+    if (WIDE.matches) { if (li) li.scrollIntoView({ block: 'nearest' }); } else side.scrollTop = 0;
+  }
   if (is && isRed(is) && (!is.aiWhy || !is.aiLib) && !is.aiTried) explainSpots(current); // Qwen explains this place next
 }
 
@@ -1691,7 +1789,7 @@ const SPOT_MIN_LETTERS = 0.5; // the deepest zoom: half a letter across the box 
 const SPOT_MIN_SIZE = SPOT_MIN_LETTERS / SPOT_LETTERS;
 function openSpot(k) {
   if (!current || !current.issues[k]) return;
-  spot.k = k; spot.dx = spot.dy = 0; selK = k; markPos(k);
+  spot.k = k; spot.dx = spot.dy = 0; selK = k; markPos(k); clearTimeout(nextTimer);
   $('spotBox').hidden = false; document.body.classList.add('no-scroll');
   spot.fitK = -1;
   drawSpot();
@@ -1884,9 +1982,7 @@ $('reportCanvas').addEventListener('click', (e) => {
   if (!current || !current.issues || !current.issues.length) return;
   const k = issueAt(e);
   if (k < 0) return;
-  drawReport(current, k);
-  for (const [i, li] of [...$('issueList').children].entries()) li.classList.toggle('sel', i === k);
-  openSpot(k);
+  if (k === selK) openSpot(k); else focusIssue(k);
 });
 $('spotClose').onclick = closeSpot;
 /** Close the big zoom and go back to this place's line in the list of places. */
@@ -1896,8 +1992,8 @@ $('spotToLine').onclick = () => {
   const li = $('issueList').children[k];
   if (!li) return;
   if (li.hidden) { catFilter = null; applyCat(); }
-  for (const [i, x] of [...$('issueList').children].entries()) x.classList.toggle('sel', i === k);
-  li.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  selK = k; syncPlaces(); drawReport(current);
+  li.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   li.classList.add('flash'); setTimeout(() => li.classList.remove('flash'), 1600);
 };
 $('spotClose2').onclick = closeSpot;
@@ -1912,8 +2008,7 @@ function stepSpot(dir) {
 /** Show another place in the big zoom (keeps the zoom size). */
 function jumpSpot(k) {
   spot.k = k; spot.dx = spot.dy = 0; selK = spot.k; markPos(spot.k);
-  drawReport(current, spot.k);
-  for (const [i, li] of [...$('issueList').children].entries()) li.classList.toggle('sel', i === spot.k);
+  syncPlaces(); drawReport(current, spot.k);
   drawSpot();
 }
 $('spotPrev').onclick = () => stepSpot(-1);
@@ -2228,7 +2323,7 @@ async function showAiLine() {
 const FROM_WEB_ON_PC = typeof location !== 'undefined' && location.protocol === 'https:' && !/\.ts\.net$/.test(location.hostname) && matchMedia('(pointer: fine)').matches;
 const LOCAL_URL = 'http://localhost:8080/';
 const localHint = (st) => (st.state === 'off' && FROM_WEB_ON_PC
-  ? ` · ${T(`To use Qwen and the STaM library from the website: Settings → "🔓 Connect the website to this computer" (the browser asks once). Or open the checker from the PC program: <a href="${LOCAL_URL}">${LOCAL_URL}</a>`, `כדי להשתמש ב־Qwen ובספריית סת״ם מהאתר: הגדרות ← "🔓 חבר את האתר למחשב הזה" (הדפדפן שואל פעם אחת). או פתח את הבודק דרך תוכנת המחשב: <a href="${LOCAL_URL}">${LOCAL_URL}</a>`)}`
+  ? ` · ${T(`To use Qwen and the STaM library from the website: More → The PC, the scanner and Qwen → "🔓 Connect the website to this computer" (the browser asks once). Or open the checker from the PC program: <a href="${LOCAL_URL}">${LOCAL_URL}</a>`, `כדי להשתמש ב־Qwen ובספריית סת״ם מהאתר: עוד ← המחשב, הסורק ו־Qwen ← "🔓 חבר את האתר למחשב הזה" (הדפדפן שואל פעם אחת). או פתח את הבודק דרך תוכנת המחשב: <a href="${LOCAL_URL}">${LOCAL_URL}</a>`)}`
   : '');
 async function showAiReport() {
   const el = $('aiReportLine'); if (!el) return;
@@ -2608,7 +2703,7 @@ function applySort() {
   if (!current || !current.issues) return;
   closeSpot();
   sortBy(current.issues, current);
-  drawReport(current); fillIssueList(); applyCat();
+  selK = -1; fillIssueList(); applyCat();
 }
 $('sortSel').onchange = async () => { sortMode = $('sortSel').value; await db.set('sortMode', sortMode); applySort(); };
 
@@ -3301,6 +3396,30 @@ async function showResume() {
   }
 }
 $('resumeFold').onchange = async () => { await db.set('resumeFold', $('resumeFold').checked); showResume(); };
+/** The last checks, on the home page: a tap opens the check again (the unfinished ones are in the box above). */
+const RECENT_N = 5;
+async function showRecent() {
+  const ul = $('recentList'), wrap = $('recentWrap');
+  const open = new Set((await openChecks()).map((o) => o.scanUid));
+  const scans = (await db.all('scans')).filter((x) => x.mode !== 'learn' && x.photo && x.w && x.h && !open.has(x.uid)).slice(-RECENT_N).reverse();
+  ul.innerHTML = ''; wrap.hidden = !scans.length;
+  for (const scan of scans) {
+    const issues = scan.issues || [];
+    const left = issues.filter((is) => !is.answer && !is.okLike).length;
+    const v = scan.result && VERDICTS.find((x) => x.id === scan.result.verdict);
+    const li = document.createElement('li');
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'recent-row';
+    b.innerHTML = '<span class="rc-txt"><b></b><span class="small"></span></span><span class="rc-st"></span><i class="chev" aria-hidden="true">›</i>';
+    b.querySelector('b').textContent = scan.customerName ? `${scan.customerName} – ${scan.itemName}` : T('Check without a customer', 'בדיקה בלי לקוח');
+    b.querySelector('.small').textContent = `${T(`${issues.length} places`, issues.length === 1 ? 'מקום אחד' : `${issues.length} מקומות`)} · ${dateTimeStr(scan.date)}`;
+    const st = b.querySelector('.rc-st');
+    if (v) { st.textContent = T(v.en, v.he); st.classList.add(v.id === 'pasul' ? 'p' : v.id === 'needs-repair' ? 'm' : 'k'); }
+    else if (left) { st.textContent = T(`${left} left`, left === 1 ? 'נשאר מקום אחד' : `נשארו ${left}`); st.classList.add('w'); }
+    else st.textContent = issues.length ? T('all answered', 'הכול נענה') : '';
+    b.onclick = () => resumeCheck({ scanUid: scan.uid, k: -1 }, scan);
+    li.appendChild(b); ul.appendChild(li);
+  }
+}
 /** A picture that is (almost) all black – a huge scan that the graphics card could not draw when it was saved. */
 function blackPicture(img) {
   try {
@@ -3849,7 +3968,7 @@ async function showWeak(box) {
   for (const x of list.slice(0, 8)) { const li = document.createElement('li'); li.textContent = `${x.L} – ${x.why.join(' · ')}`; ul.appendChild(li); }
   box.appendChild(ul);
   const p = document.createElement('div'); p.className = 'small';
-  p.textContent = T('To teach me: photograph more mezuzot ("Learn from a mezuzah" in Settings), confirm letters in "Review unsure letters", and explain your answers on places with these letters.', 'כדי ללמד אותי: צלם עוד מזוזות ("לימוד ממזוזה" בהגדרות), אשר אותיות ב"אותיות לבדיקה", והסבר את התשובות שלך על מקומות עם האותיות האלה.');
+  p.textContent = T('To teach me: photograph more mezuzot ("Learn from a mezuzah" in More), confirm letters in "Review unsure letters", and explain your answers on places with these letters.', 'כדי ללמד אותי: צלם עוד מזוזות ("לימוד ממזוזה" ב"עוד"), אשר אותיות ב"אותיות לבדיקה", והסבר את התשובות שלך על מקומות עם האותיות האלה.');
   box.appendChild(p);
 }
 async function fillRules() {
@@ -4104,6 +4223,7 @@ async function showSettings() {
   const th = document.documentElement.dataset.theme;
   $('setDark').checked = th ? th === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
   $('setPin').checked = !!(await db.get('pin'));
+  showLook();
   showBackupInfo();
 }
 $('setParts').onchange = () => saveSetts({ parts: $('setParts').checked });
@@ -4114,7 +4234,26 @@ $('setPrices').onchange = async () => { await saveSetts({ prices: $('setPrices')
 $('setDark').onchange = () => {
   const t = $('setDark').checked ? 'dark' : 'light';
   document.documentElement.dataset.theme = t; try { localStorage.setItem('theme', t); } catch { /* ignore */ }
+  showLook();
 };
+// ---------- the look of the app: klaf (as always), dark and gold, light and clean ----------
+const curLook = () => { const l = document.documentElement.dataset.look; return l === 'dark' || l === 'light' ? l : 'klaf'; };
+function showLook() {
+  const look = curLook();
+  for (const b of $('lookPick').children) { const on = b.dataset.look === look; b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); }
+  $('setDarkRow').hidden = look !== 'klaf'; // dark mode belongs to the klaf look; the two other looks have their own colours
+  // the colour of the phone's top bar follows the look
+  const m = document.querySelector('meta[name="theme-color"]');
+  if (m) { const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); if (bg) m.content = bg; }
+}
+$('lookPick').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-look]'); if (!b) return;
+  const look = b.dataset.look;
+  if (look === 'klaf') delete document.documentElement.dataset.look; else document.documentElement.dataset.look = look;
+  try { if (look === 'klaf') localStorage.removeItem('look'); else localStorage.setItem('look', look); } catch { /* ignore */ }
+  showLook();
+});
+showLook();
 
 // ---------- 22: PIN code ----------
 async function pinHash(pin, salt) {
