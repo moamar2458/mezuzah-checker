@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#F1E6CC">
+  <meta name="theme-color" content="#16181B">
   <title>Mezuzah Checker</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -28,7 +28,7 @@
     <div class="home-top">
       <span class="bsd">בס״ד</span>
       <span id="homeDate" class="home-date"></span>
-      <span class="home-undo"><button id="homeUndo" class="hdr-btn" type="button" disabled title="ביטול (Ctrl+Z)" aria-label="Undo">↶</button><button id="homeRedo" class="hdr-btn" type="button" disabled title="חזרה על הפעולה (Ctrl+Y)" aria-label="Redo">↷</button></span>
+      <span class="home-undo"><button id="homeUndo" class="hdr-btn" type="button" disabled title="ביטול (Ctrl+Z)" aria-label="Undo">↶</button><button id="homeRedo" class="hdr-btn" type="button" disabled title="חזרה על הפעולה (Ctrl+Y)" aria-label="Redo">↷</button><button id="homeHelp" class="hdr-btn home-help" type="button" title="עזרה" aria-label="Help">?</button></span>
     </div>
     <div class="home-title">
       <h2 class="brand">בודק מזוזות</h2>
@@ -50,12 +50,6 @@
     </div>
     <button class="ask-row" id="askCustBtn" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M10 9.5a2 2 0 1 1 2.5 1.9V12M12 14h.01"/></svg><span class="t-title">שאל על לקוח</span><span class="t-sub">Qwen עונה מתוך הבדיקות</span></button>
     <div id="aiDailyBox" class="note" hidden></div>
-    <div id="homeStatus" class="small home-status"></div>
-    <div class="home-foot">
-      <span id="aiLine" class="small"></span>
-      <button id="scanLine" class="small link scan-line" type="button" hidden></button>
-      <a id="pcLink" class="pc-link" href="pc.html" hidden>בודק מזוזות מחשב</a>
-    </div>
     <p class="disclaimer" data-he="האפליקציה אף פעם לא מחליטה אם המזוזה כשרה. היא רק מראה מקומות שהסופר צריך לבדוק.">This app never decides whether a mezuzah is kosher. It only points to places for the sofer to check.</p>
     <p id="appVer" class="app-ver"></p>
   </section>
@@ -521,6 +515,13 @@
         <button class="more-row" data-grp="backup" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></svg><span class="mr-txt"><span class="t-title">גיבוי</span><span class="t-sub">גיבוי אוטומטי ושחזור</span></span><i class="chev" aria-hidden="true">›</i></button>
         <button class="more-row" data-grp="general" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></svg><span class="mr-txt"><span class="t-title">כללי</span><span class="t-sub">מראה, מצב כהה, קוד כניסה</span></span><i class="chev" aria-hidden="true">›</i></button>
         <button class="more-row" data-grp="trash" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg><span class="mr-txt"><span class="t-title">פח אשפה והתחלה מחדש</span><span class="t-sub">מה שנמחק, מחיקת הספרייה, איפוס</span></span><i class="chev" aria-hidden="true">›</i></button>
+      </div>
+      <h3 data-he="מצב">Status</h3>
+      <div class="more-status">
+        <div id="homeStatus" class="small home-status"></div>
+        <span id="aiLine" class="small"></span>
+        <button id="scanLine" class="small link scan-line" type="button" hidden></button>
+        <a id="pcLink" class="pc-link" href="pc.html" hidden>בודק מזוזות מחשב ←</a>
       </div>
     </div>
     <div class="set-grp" data-grp="check" data-name="בדיקה" hidden>

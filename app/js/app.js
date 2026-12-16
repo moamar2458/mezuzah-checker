@@ -76,7 +76,7 @@ const RESTORE = new Set(['who', 'kind', 'customers', 'review', 'library', 'refer
 let lastReal = 'home';
 let frameLeave = null; // set while the frame page waits for the sofer: called when he leaves it with "back"
 const curScreen = () => { const c = document.querySelector('.screen:not([hidden])'); return c ? c.id : ''; };
-const ENTER = () => ({ home: refreshHome, review: openReview, library: openLibrary, reference: openReference, history: openHistory, customers: openCustomers, who: openWho, kind: openKind, trash: openTrash, rules: openRules, student: openStudent, stats: openStats, jobs: openJobs, spotfix: openSpotFix, light: openLight, settings: () => { openLibrary(); showQwenSize(); } });
+const ENTER = () => ({ home: refreshHome, review: openReview, library: openLibrary, reference: openReference, history: openHistory, customers: openCustomers, who: openWho, kind: openKind, trash: openTrash, rules: openRules, student: openStudent, stats: openStats, jobs: openJobs, spotfix: openSpotFix, light: openLight, settings: () => { refreshHome(); openLibrary(); showQwenSize(); } });
 function show(id, push = true) {
   const cur = curScreen();
   if (cur === 'camera' && id !== 'camera') stopCamera();
@@ -171,10 +171,7 @@ $('homeTop').onclick = () => {
   show('home', false);
 };
 $('appVer').textContent = `${T('Version', 'גרסה')} ${self.APP_VERSION || ''}`;
-{ const f = document.createElement('span'); f.className = 'foot-btns';
-  const h = document.createElement('button'); h.type = 'button'; h.textContent = '?'; h.setAttribute('aria-label', T('Help', 'עזרה')); h.onclick = () => $('helpBtn').click();
-  const l = document.createElement('button'); l.type = 'button'; l.className = 'lang-mini'; l.textContent = $('langBtn') ? $('langBtn').textContent : ''; l.onclick = () => $('langBtn') && $('langBtn').click();
-  f.append(l, h); document.querySelector('.home-foot').appendChild(f); }
+$('homeHelp').onclick = () => $('helpBtn').click();
 document.addEventListener('click', (e) => {
   const go = e.target.closest('[data-go]');
   if (go) { e.preventDefault(); show(go.dataset.go, go.dataset.go !== 'home'); }
@@ -4236,7 +4233,7 @@ $('setDark').onchange = () => {
   document.documentElement.dataset.theme = t; try { localStorage.setItem('theme', t); } catch { /* ignore */ }
   showLook();
 };
-// ---------- the look of the app: klaf (as always), dark and gold, light and clean ----------
+// ---------- the look of the app: dark and gold (when nothing was chosen), klaf, light and clean ----------
 const curLook = () => { const l = document.documentElement.dataset.look; return l === 'dark' || l === 'light' ? l : 'klaf'; };
 function showLook() {
   const look = curLook();
@@ -4250,7 +4247,7 @@ $('lookPick').addEventListener('click', (e) => {
   const b = e.target.closest('[data-look]'); if (!b) return;
   const look = b.dataset.look;
   if (look === 'klaf') delete document.documentElement.dataset.look; else document.documentElement.dataset.look = look;
-  try { if (look === 'klaf') localStorage.removeItem('look'); else localStorage.setItem('look', look); } catch { /* ignore */ }
+  try { localStorage.setItem('look', look); } catch { /* ignore */ } // no choice = the dark look (theme.js), so the klaf look is kept by name
   showLook();
 });
 showLook();
