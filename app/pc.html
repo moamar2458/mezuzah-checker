@@ -8,32 +8,83 @@
   <link rel="stylesheet" href="style.css">
   <script src="js/theme.js"></script>
   <style>
-    main.pc { max-width: 1400px; }
-    .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
-    .tabs { flex-wrap: wrap; border-bottom: 4px double var(--edge); padding-bottom: 10px; }
-    .tabs button { font-family: var(--serif); font-weight: 700; font-size: 16px; }
-    .tabs button.on { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); }
-    .pc-grid { display: grid; grid-template-columns: 340px 1fr; gap: 16px; align-items: start; }
-    @media (max-width: 800px) { .pc-grid { grid-template-columns: 1fr; } }
+    /* The PC screen in the look of the app: the list of checks, the klaf picture always in view, the places beside it. */
+    main.pc { max-width: 1560px; padding-top: 14px; }
+    .tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; padding: 5px; background: var(--card); border: 1.5px solid var(--edge); border-radius: 3px; }
+    .tabs button, .tabs .button { display: inline-flex; align-items: center; gap: 8px; min-height: 46px; padding: 6px 16px; border: 0; background: none; color: var(--muted); font-weight: 700; font-size: 15px; text-decoration: none; }
+    .tabs button:hover, .tabs .button:hover { background: var(--paper); color: var(--ink); }
+    .tabs button.on, .tabs button.on:hover { background: var(--primary); color: var(--primary-ink); }
+    .tabs .button { margin-inline-start: auto; font-weight: 600; }
+    :root[data-look] .tabs { border-width: 1px; border-radius: 14px; }
+    :root[data-look="light"] .tabs button.on, :root[data-look="light"] .tabs button.on:hover { background: var(--accent); color: #fff; }
+    .pc-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 14px; align-items: start; }
+    .pc-list { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+    .pc-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 2px 6px; }
+    .pc-list-head button { min-height: 0; padding: 2px 0; font-size: 13px; }
     .scan-list { list-style: none; padding: 0; margin: 0; max-height: 80vh; overflow: auto; border: 1.5px solid var(--edge); border-radius: 3px; background: var(--card); }
-    .scan-list li { padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
-    .scan-list li.sel { background: var(--paper); box-shadow: inset -6px 0 0 var(--accent); }
-    .scan-list li b, .scan-list li strong { font-family: var(--serif); font-size: 16px; }
-    .scan-list .meta { font-size: 13px; color: var(--muted); }
-    .viewer .canvas-wrap { max-height: 72vh; }
-    .issues-pc { columns: 2 320px; }
-    .issues-pc li { break-inside: avoid; }
-    .cust-table { width: 100%; border-collapse: collapse; margin-top: 10px; background: var(--card); border: 1.5px solid var(--edge); }
+    .scan-list li { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+    .scan-list li:last-child { border-bottom: 0; }
+    .scan-list li:hover { background: var(--paper); }
+    .scan-list li.sel { background: var(--paper); box-shadow: inset -5px 0 0 var(--accent); }
+    html[dir="ltr"] .scan-list li.sel { box-shadow: inset 5px 0 0 var(--accent); }
+    .scan-list .rc-txt b { font-size: 15px; }
+    :root[data-look] .scan-list { border-width: 1px; border-radius: 12px; }
+    .viewer { min-width: 0; min-height: 0; }
+    .pcv { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr); gap: 14px; align-items: start; }
+    .pcv[hidden] { display: none; }
+    .pcv-pic { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+    .pcv-pic .for-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 6px; font-size: 14px; }
+    .pcv-pic .for-line:empty { display: none; }
+    .pcv-pic .for-line button { min-height: 36px; padding: 4px 12px; }
+    .pcv .rep-canvas .canvas-wrap { height: 62vh; }
+    #cv { display: block; flex: none; margin: 0 auto; max-width: none; }
+    #wrap.zoomed { cursor: grab; } #wrap.dragging { cursor: grabbing; user-select: none; }
+    .rep-zoom #za { font-size: 13px; } .rep-zoom #zl { min-width: 40px; text-align: center; color: var(--ink); }
+    .pcv .pill-bar { flex-wrap: wrap; max-height: 104px; overflow-y: auto; padding: 8px 4px; }
+    .pcv-nav { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 2px 0 4px; }
+    .pcv-nav[hidden] { display: none; }
+    .pcv-nav button { flex: 0 1 170px; min-height: 44px; font-weight: 700; }
+    #pp { display: flex; flex-direction: column; align-items: center; min-width: 80px; line-height: 1.2; }
+    #pp b { font-size: 16px; } #pp span { font-size: 12px; color: var(--muted); }
+    .pcv-side { min-width: 0; min-height: 0; }
+    .pcv-side .issues { margin: 0; }
+    .pcv-side .issues li { scroll-margin: 8px; }
+    .pcv-side .level-box { margin-top: 0; }
+    .pc-note { margin: 10px 0 0; }
+    /* a PC window: the page is one screen high – the list of checks and the list of places scroll, the picture stays */
+    @media (min-width: 1000px) and (min-height: 560px) {
+      body[data-tab="checks"] { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+      body[data-tab="checks"] header { flex: none; }
+      body[data-tab="checks"] main.pc { flex: 1 1 0; min-height: 0; width: 100%; box-sizing: border-box; display: flex; flex-direction: column; padding-bottom: 8px; }
+      body[data-tab="checks"] #ui { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+      body[data-tab="checks"] .tabs { flex: none; }
+      body[data-tab="checks"] #checks { flex: 1 1 0; min-height: 0; align-items: stretch; }
+      body[data-tab="checks"] .scan-list { flex: 1 1 0; min-height: 0; max-height: none; }
+      body[data-tab="checks"] .pcv { height: 100%; align-items: stretch; }
+      body[data-tab="checks"] .pcv .rep-canvas { flex: 1 1 0; min-height: 0; display: flex; }
+      body[data-tab="checks"] .pcv .rep-canvas .canvas-wrap { flex: 1 1 0; min-width: 0; height: auto; }
+      body[data-tab="checks"] .pcv-side { overflow-y: auto; overscroll-behavior: contain; padding-inline-end: 4px; }
+      body[data-tab="checks"] .disclaimer { flex: none; margin: 6px 0 0; font-size: 12px; }
+    }
+    @media (max-width: 999px) {
+      .pc-grid, .pcv { grid-template-columns: minmax(0, 1fr); }
+      .scan-list { max-height: 34vh; }
+      .pcv .rep-canvas .canvas-wrap { height: 54vh; }
+    }
+    .cust-table { width: 100%; border-collapse: separate; border-spacing: 0; margin-top: 10px; background: var(--card); border: 1.5px solid var(--edge); border-radius: 3px; overflow: hidden; }
     .cust-table th { font-family: var(--serif); background: var(--paper); }
-    .cust-table th, .cust-table td { text-align: start; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+    .cust-table th, .cust-table td { text-align: start; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+    .cust-table tr:last-child td { border-bottom: 0; }
+    :root[data-look] .cust-table { border-width: 1px; border-radius: 12px; }
     .pend-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 4px; margin: 8px 0; }
     .pend-grid div { position: relative; border: 1.5px solid var(--edge); border-radius: 3px; overflow: hidden; background: var(--paper); }
     .pend-grid canvas { width: 100%; display: block; }
     .pend-grid span { position: absolute; right: 2px; bottom: 0; color: var(--accent); font-weight: 700; font-family: var(--serif); }
     pre.log { background: var(--card); border: 1.5px solid var(--edge); border-radius: 3px; padding: 10px; max-height: 300px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+    :root[data-look] pre.log { border-width: 1px; border-radius: 12px; }
   </style>
 </head>
-<body>
+<body data-tab="checks">
 <header class="brand-bar"><a href="./" id="backBtn" class="icon-btn" aria-label="Back" title="Back" style="text-decoration:none;color:inherit">‹</a><span class="bsd">בס״ד</span><h1>Mezuzah Checker – PC</h1></header>
 <main class="pc">
   <section id="pair" hidden>
@@ -44,16 +95,31 @@
   </section>
 
   <div id="ui" hidden>
-    <div class="tabs"><button id="tabChecks" class="on">Checks</button><button id="tabCust">Customers &amp; reminders</button><button id="tabLib">Library &amp; AI</button><a class="button" href="./" style="margin-inline-start:auto" data-he="‹ חזרה לבדיקת מזוזה">‹ Back to checking a mezuzah</a></div>
+    <div class="tabs"><button id="tabChecks" class="on" type="button"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3v12H4z"/><circle cx="12" cy="13" r="4"/></svg><span>Checks</span></button><button id="tabCust" type="button"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/></svg><span>Customers &amp; reminders</span></button><button id="tabLib" type="button"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z"/></svg><span>Library &amp; AI</span></button><a class="button" href="./" data-he="חזרה לבדיקת מזוזה ←">Back to checking a mezuzah →</a></div>
 
     <section id="checks" class="pc-grid">
-      <div>
-        <div class="row" style="margin-top:0"><button id="csvBtn">⬇ Export all checks (CSV)</button></div>
-        <div class="small" id="scanCount"></div>
+      <div class="pc-list">
+        <div class="pc-list-head"><span class="small" id="scanCount"></span><button id="csvBtn" class="link" type="button">⬇ Export all checks (CSV)</button></div>
         <ul id="scanList" class="scan-list"></ul>
       </div>
       <div class="viewer" id="viewer">
-        <p class="small">Choose a check on the left.</p>
+        <p class="small" id="viewerEmpty">Choose a check on the left.</p>
+        <div class="pcv" id="pcv" hidden>
+          <div class="pcv-pic">
+            <div id="res" class="for-line"></div>
+            <div class="rep-canvas">
+              <div class="canvas-wrap" id="wrap" dir="ltr"><canvas id="cv" class="no-pz"></canvas></div>
+              <div class="rep-zoom" dir="ltr"><button id="zo" type="button" aria-label="Zoom out">−</button><span id="zl">100%</span><button id="zi" type="button" aria-label="Zoom in">+</button><button id="za" type="button" data-he="כל הקלף">Whole klaf</button></div>
+            </div>
+            <div class="pill-bar" id="pills" role="tablist"></div>
+            <div class="pcv-nav" id="pnav"><button id="pv" type="button" data-he="→ הקודם">← Previous</button><span id="pp"></span><button id="nx" type="button" data-he="הבא ←">Next →</button></div>
+          </div>
+          <div class="pcv-side" id="pside">
+            <div id="q"></div>
+            <div id="lvl"></div>
+            <ol class="issues" id="il"></ol>
+          </div>
+        </div>
       </div>
     </section>
 

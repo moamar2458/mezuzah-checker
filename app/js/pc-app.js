@@ -45,6 +45,8 @@ $('codeBtn').onclick = async () => {
 // ---------- tabs ----------
 function tab(name) {
   for (const [t, sec] of [['tabChecks', 'checks'], ['tabCust', 'cust'], ['tabLib', 'lib']]) { $(t).classList.toggle('on', sec === name); $(sec).hidden = sec !== name; }
+  document.body.dataset.tab = name; // the checks page is one screen high (pc.html), the other pages scroll
+  if (name === 'checks' && cur) { setZoom(zoom); if (selK >= 0 && zoom > 1) centerOn(cur.meta.issues[selK]); }
   if (name === 'lib') loadLib();
   if (name === 'cust') loadCustomers();
 }
@@ -97,21 +99,33 @@ async function loadCustomers() {
 $('pcCustFilter').oninput = loadCustomers;
 
 // ---------- checks ----------
+// The list of checks, the klaf picture always in view (the whole klaf at 100%), a numbered button for every place under it
+// (coloured by the sofer's answer), and the list of places beside it. A click on a place, its button or its mark on the picture
+// brings the picture to it. This screen only shows – the answers are given in the app.
 let selected = null, shown = '';
+let zoom = 1, cur = null, selK = -1; // cur: { meta, bmp } of the open check; selK: the chosen place
+const verdictOf = (is) => (is.answer && is.answer.verdict) || '';
+const VCLS = { kosher: 'k', pasul: 'p', mehudar: 'm' }, VSIGN = { kosher: '✓', pasul: '✗', mehudar: '★' };
+const RESULT_CLS = { kosher: 'k', 'kosher-repaired': 'k', 'needs-repair': 'w', pasul: 'p' };
+
 async function loadChecks() {
   const list = await (await api('/api/scans')).json();
-  const key = list.map((s) => s.uid).join();
+  const key = list.map((s) => `${s.uid}:${s.verdict || ''}`).join();
   if (key === shown) return;
   shown = key;
   $('scanCount').textContent = T(`${list.length} checks`, `${list.length} בדיקות`);
+  $('viewerEmpty').hidden = !!list.length && !!cur;
+  if (!list.length) $('viewerEmpty').textContent = T('No checks yet. A check made in the app appears here by itself.', 'עדיין אין בדיקות. בדיקה שנעשית באפליקציה מופיעה כאן לבד.');
   const ul = $('scanList'); ul.innerHTML = '';
   for (const s of list) {
-    const li = document.createElement('li');
+    const li = document.createElement('li'); li.dataset.uid = s.uid;
     const st = s.stats;
-    li.innerHTML = `<div><b></b></div><div class="meta"></div>`;
-    li.querySelector('b').textContent = `${s.printed ? '🖨 ' : ''}${s.customerName ? `${s.customerName} – ${s.itemName}` : dateTimeStr(s.date)}`;
+    li.innerHTML = '<span class="rc-txt"><b></b><span class="small"></span></span><span class="rc-st"></span>';
+    li.querySelector('b').textContent = `${s.printed ? '🖨 ' : ''}${s.customerName ? `${s.customerName} · ${s.itemName}` : T('Check without a customer', 'בדיקה בלי לקוח')}`;
+    li.querySelector('.small').textContent = `${s.mode === 'learn' ? `${T('learn', 'למידה')} · ` : ''}${T(`${s.nIssues} places`, `${s.nIssues} מקומות`)} · ${dateTimeStr(s.date)}${st ? ` · ${T(`${st.matched}/${st.expected} letters`, `${st.matched}/${st.expected} אותיות`)}` : ''}`;
+    li.title = li.querySelector('b').textContent;
     const vv = s.verdict && VERDICTS.find((x) => x.id === s.verdict);
-    li.querySelector('.meta').textContent = `${vv ? `${T(vv.en, vv.he)} · ` : ''}${s.customerName ? dateTimeStr(s.date) + ' · ' : ''}${s.mode === 'learn' ? T('learn', 'למידה') : T('check', 'בדיקה')} · ${st ? T(`${st.matched}/${st.expected} letters · ${s.nIssues} places to check`, `${st.matched}/${st.expected} אותיות · ${s.nIssues} מקומות לבדיקה`) : T('no letters found', 'לא נמצאו אותיות')} · ${s.device || ''}`;
+    if (vv) { const c = li.querySelector('.rc-st'); c.textContent = T(vv.en, vv.he); c.classList.add(RESULT_CLS[vv.id] || 'w'); }
     li.classList.toggle('sel', s.uid === selected);
     li.onclick = () => openCheck(s.uid);
     ul.appendChild(li);
@@ -119,45 +133,114 @@ async function loadChecks() {
   if (!selected && list.length) openCheck(list[0].uid);
 }
 
-let zoom = 1;
+function draw() {
+  const cv = $('cv'), { bmp, meta } = cur; cv.width = bmp.width; cv.height = bmp.height;
+  const ctx = cv.getContext('2d'); ctx.drawImage(bmp, 0, 0);
+  paintIssues(ctx, bmp.width, meta.issues, selK);
+}
+/** 100% = the whole klaf fits in its box (width and height); more = zoomed in (the wheel, +, a place). */
+function setZoom(z) {
+  zoom = Math.max(1, Math.min(8, z));
+  const wrap = $('wrap'), cv = $('cv');
+  const W = wrap.clientWidth, H = wrap.clientHeight, a = cv.width / cv.height;
+  const fit = W && H ? Math.min(W, H * a) : 0;
+  cv.style.width = fit ? `${Math.round(fit * zoom)}px` : `${zoom * 100}%`;
+  wrap.classList.toggle('zoomed', zoom > 1.001);
+  $('zl').textContent = `${Math.round(zoom * 100)}%`;
+}
+function centerOn(is) {
+  const wrap = $('wrap'), cv = $('cv');
+  wrap.scrollLeft = (is.x / cur.bmp.width) * cv.clientWidth - wrap.clientWidth / 2;
+  wrap.scrollTop = (is.y / cur.bmp.height) * cv.clientHeight - wrap.clientHeight / 2;
+}
+/** The chosen place: its line, its button, its mark on the picture, and where we are. */
+function syncPlaces() {
+  const issues = cur.meta.issues || [];
+  for (const [i, li] of [...$('il').children].entries()) li.classList.toggle('sel', i === selK && !!issues.length);
+  for (const [i, b] of [...$('pills').children].entries()) { b.classList.toggle('on', i === selK); b.setAttribute('aria-selected', i === selK ? 'true' : 'false'); }
+  const left = issues.filter((is) => !is.answer && !is.okLike).length;
+  $('pp').innerHTML = issues.length ? `<b>${selK >= 0 ? `${selK + 1} / ${issues.length}` : T(`${issues.length} places`, `${issues.length} מקומות`)}</b><span>${left ? T(`${left} without an answer`, `${left} בלי תשובה`) : T('all answered', 'הכול נענה')}</span>` : '';
+  $('pv').disabled = selK <= 0; $('nx').disabled = selK >= issues.length - 1;
+}
+function focusPlace(k) {
+  const issues = cur.meta.issues || []; if (!issues[k]) return;
+  selK = k; draw(); setZoom(Math.max(zoom, 3)); centerOn(issues[k]); syncPlaces();
+  const li = $('il').children[k]; if (li) li.scrollIntoView({ block: 'nearest' });
+  const on = $('pills').children[k]; if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+$('zi').onclick = () => { if (cur) setZoom(zoom * 1.5); };
+$('zo').onclick = () => { if (cur) setZoom(zoom / 1.5); };
+$('za').onclick = () => { if (cur) setZoom(1); };
+$('pv').onclick = () => { if (cur) focusPlace(selK - 1); };
+$('nx').onclick = () => { if (cur) focusPlace(selK < 0 ? 0 : selK + 1); };
+// the wheel zooms around the mouse; a zoomed picture is moved by dragging; a click on a mark chooses its place
+$('wrap').addEventListener('wheel', (e) => {
+  if (!cur || e.ctrlKey) return;
+  e.preventDefault();
+  const wrap = $('wrap'), cv = $('cv'), r = cv.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+  const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+  setZoom(zoom * (e.deltaY < 0 ? 1.25 : 0.8));
+  wrap.scrollLeft = fx * cv.clientWidth - (e.clientX - wr.left); wrap.scrollTop = fy * cv.clientHeight - (e.clientY - wr.top);
+}, { passive: false });
+let pan = null, panMoved = false;
+$('wrap').addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch' || e.button !== 0) return;
+  const w = $('wrap'); pan = { x: e.clientX, y: e.clientY, sl: w.scrollLeft, st: w.scrollTop, id: e.pointerId }; panMoved = false;
+});
+window.addEventListener('pointermove', (e) => {
+  if (!pan || e.pointerId !== pan.id) return;
+  const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
+  if (!panMoved && Math.hypot(dx, dy) < 5) return;
+  panMoved = true; const w = $('wrap'); w.classList.add('dragging'); w.scrollLeft = pan.sl - dx; w.scrollTop = pan.st - dy;
+});
+window.addEventListener('pointerup', () => { pan = null; $('wrap').classList.remove('dragging'); });
+$('cv').addEventListener('click', (e) => {
+  if (panMoved || !cur) return; // that was a drag, not a click
+  const r = e.currentTarget.getBoundingClientRect(), f = cur.bmp.width / r.width, x = (e.clientX - r.left) * f, y = (e.clientY - r.top) * f;
+  let best = -1, bd = Infinity;
+  (cur.meta.issues || []).forEach((is, k) => {
+    const d = Math.min(Math.hypot(x - is.x, y - is.y) - is.r, Math.hypot(x - (is.px ?? is.x), y - (is.py ?? is.y)), Math.hypot(x - (is.x + is.r * 0.9), y - (is.y - is.r * 0.9)));
+    if (d < 22 * f && d < bd) { bd = d; best = k; }
+  });
+  if (best >= 0) focusPlace(best);
+});
+// the picture's box changed size (the window, the row of buttons under it): fit the klaf again and keep the chosen place in the middle
+new ResizeObserver(() => { if (cur && !$('checks').hidden) { setZoom(zoom); if (selK >= 0 && zoom > 1) centerOn(cur.meta.issues[selK]); } }).observe($('wrap'));
+window.addEventListener('keydown', (e) => { // the arrows walk through the places (right = previous in Hebrew)
+  if (!cur || $('checks').hidden || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target.tagName || '')) || e.ctrlKey || e.altKey || e.metaKey) return;
+  const rtl = document.documentElement.dir === 'rtl';
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); const fwd = (e.key === 'ArrowLeft') === rtl; if (fwd) $('nx').click(); else $('pv').click(); }
+});
+
+let opening = 0;
 async function openCheck(uid) {
-  selected = uid;
-  for (const li of $('scanList').children) li.classList.remove('sel');
+  selected = uid; const my = ++opening;
+  for (const li of $('scanList').children) li.classList.toggle('sel', li.dataset.uid === uid);
   const meta = await (await api(`/api/scans/${uid}`)).json();
   const bmp = await createImageBitmap(await (await api(`/api/scans/${uid}/photo`)).blob());
-  const v = $('viewer');
-  v.innerHTML = `
-    <div id="q"></div>
-    <div id="lvl"></div>
-    <div id="res" class="for-line"></div>
-    <div class="zoom-bar" dir="ltr"><button id="zo">−</button><span id="zl">100%</span><button id="zi">+</button></div>
-    <div class="canvas-wrap" id="wrap" dir="ltr"><canvas id="cv"></canvas></div>
-    <ol class="issues issues-pc" id="il"></ol>`;
+  if (my !== opening) return; // another check was chosen meanwhile
+  cur = { meta, bmp }; selK = -1;
+  $('viewerEmpty').hidden = true; $('pcv').hidden = false;
   // printed-copy warnings: the PC's (compared with every check on the PC) or else the phone's
   const pw = (meta.printWarningsPC && meta.printWarningsPC.length ? meta.printWarningsPC : meta.printWarnings) || [];
   const notes = [...pw.map((w) => ({ bad: true, text: '🖨 ' + w.note })), ...((meta.quality && meta.quality.warnings) || []).filter((w) => w.kind !== 'print').map((w) => ({ bad: false, text: '⚠ ' + w.note }))];
+  $('q').innerHTML = '';
   for (const n of notes) { const d = document.createElement('div'); d.className = `note ${n.bad ? 'bad' : 'warn'}`; d.textContent = n.text; $('q').appendChild(d); }
-  const draw = (sel = -1) => {
-    const cv = $('cv'); cv.width = bmp.width; cv.height = bmp.height;
-    const ctx = cv.getContext('2d'); ctx.drawImage(bmp, 0, 0);
-    paintIssues(ctx, bmp.width, meta.issues, sel);
-  };
-  const setZoom = (z) => { zoom = Math.max(1, Math.min(8, z)); $('cv').style.width = `${zoom * 100}%`; $('zl').textContent = `${Math.round(zoom * 100)}%`; };
-  $('zi').onclick = () => setZoom(zoom * 1.5); $('zo').onclick = () => setZoom(zoom / 1.5);
-  draw(); setZoom(1);
+  draw(); setZoom(1); $('wrap').scrollLeft = $('wrap').scrollTop = 0;
   // the sofer's result and certificate
   const verdict = meta.result && VERDICTS.find((x) => x.id === meta.result.verdict);
   $('res').innerHTML = '';
+  { const who = document.createElement('b'); who.textContent = meta.customerName ? `${meta.customerName} · ${meta.itemName}` : dateTimeStr(meta.date); $('res').appendChild(who); }
   if (verdict) {
-    const t = document.createElement('span');
-    t.textContent = `${T("Sofer's result", 'תוצאת הסופר')}: ${verdict.he} · ${verdict.en}${meta.result.notes ? ` – ${meta.result.notes}` : ''}  `;
-    const b = document.createElement('button'); b.textContent = T('🖨 Print certificate', '🖨 הדפס תעודה');
+    const c = document.createElement('span'); c.className = `rc-st ${RESULT_CLS[verdict.id] || 'w'}`; c.textContent = T(verdict.en, verdict.he);
+    const t = document.createElement('span'); t.className = 'small'; t.textContent = meta.result.notes || '';
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = T('🖨 Print certificate', '🖨 הדפס תעודה'); b.style.marginInlineStart = 'auto';
     b.onclick = () => printCertificate(certificateHTML({
       business: meta.result.business || {}, customerName: meta.customerName, itemName: meta.itemName, date: meta.date,
       verdict: meta.result.verdict, notes: meta.result.notes, number: meta.uid.slice(0, 8).toUpperCase(),
     }));
-    $('res').append(t, b);
-  } else $('res').textContent = meta.mode === 'check' ? T('No result saved by the sofer yet.', 'הסופר עוד לא שמר תוצאה.') : '';
+    $('res').append(c, t, b);
+  } else if (meta.mode === 'check') { const t = document.createElement('span'); t.className = 'small'; t.textContent = T('No result saved by the sofer yet.', 'הסופר עוד לא שמר תוצאה.'); $('res').appendChild(t); }
   // ktav style and the suggested level (only a suggestion – the sofer decides)
   const lv = meta.level && LEVELS[meta.level.level];
   $('lvl').innerHTML = '';
@@ -169,27 +252,32 @@ async function openCheck(uid) {
     for (const r of (meta.level && meta.level.reasons) || []) { const li = document.createElement('li'); li.textContent = r; d.querySelector('ul').appendChild(li); }
     $('lvl').appendChild(d);
   }
-  const il = $('il');
-  if (!(meta.issues || []).length) il.innerHTML = `<li>${T('No places were marked. The sofer should still check the whole mezuzah.', 'לא סומנו מקומות. הסופר צריך בכל זאת לבדוק את כל המזוזה.')}</li>`;
-  (meta.issues || []).forEach((is, k) => {
+  const il = $('il'), pills = $('pills'), issues = meta.issues || [];
+  il.innerHTML = ''; pills.innerHTML = ''; pills.hidden = $('pnav').hidden = !issues.length;
+  if (!issues.length) il.innerHTML = `<li class="empty">${T('No places were marked. The sofer should still check the whole mezuzah.', 'לא סומנו מקומות. הסופר צריך בכל זאת לבדוק את כל המזוזה.')}</li>`;
+  issues.forEach((is, k) => {
+    const v = verdictOf(is);
     const li = document.createElement('li');
+    if (VCLS[v]) li.classList.add(`ans-${VCLS[v]}`);
     li.innerHTML = `<span class="num">${k + 1}</span><span class="body"><span class="why"></span><span class="full"></span><span class="saved-note" hidden></span></span>`;
     li.querySelector('.why').textContent = is.why || '';
     li.querySelector('.full').textContent = is.note;
     if (is.answer) {
-      const v = { kosher: T('✓ Kosher', '✓ כשר'), pasul: T('✗ Not kosher', '✗ פסול'), mehudar: T('★ Mehudar problem', '★ בעיית הידור') }[is.answer.verdict] || '';
-      const sn = li.querySelector('.saved-note'); sn.hidden = false; sn.textContent = `${T("Sofer's answer", 'תשובת הסופר')}: ${v}${is.answer.why ? ` – "${is.answer.why}"` : ''}`;
+      const vt = { kosher: T('✓ Kosher', '✓ כשר'), pasul: T('✗ Not kosher', '✗ פסול'), mehudar: T('★ Mehudar problem', '★ בעיית הידור') }[v] || '';
+      const sn = li.querySelector('.saved-note'); sn.hidden = false; sn.textContent = `${T("Sofer's answer", 'תשובת הסופר')}: ${vt}${is.answer.why ? ` – "${is.answer.why}"` : ''}`;
     }
-    li.onclick = () => {
-      draw(k); setZoom(Math.max(zoom, 3));
-      for (const [i, x] of [...il.children].entries()) x.classList.toggle('sel', i === k);
-      const wrap = $('wrap'), cv = $('cv');
-      wrap.scrollLeft = (is.x / bmp.width) * cv.clientWidth - wrap.clientWidth / 2;
-      wrap.scrollTop = (is.y / bmp.height) * cv.clientHeight - wrap.clientHeight / 2;
-    };
+    li.onclick = () => focusPlace(k);
     il.appendChild(li);
+    const b = document.createElement('button'); b.type = 'button';
+    b.className = `pill${VCLS[v] ? ` ${VCLS[v]}` : is.okLike ? ' okl' : ''}`;
+    b.textContent = `${k + 1}${VSIGN[v] || ''}`;
+    b.setAttribute('role', 'tab'); b.setAttribute('aria-label', `${T('Place', 'מקום')} ${k + 1}`);
+    b.onclick = () => focusPlace(k);
+    pills.appendChild(b);
   });
-  shown = ''; loadChecks();
+  $('pside').scrollTop = 0;
+  syncPlaces();
+  setZoom(1); // again, now that the buttons under the picture are in place
 }
 
 // ---------- library & AI ----------
