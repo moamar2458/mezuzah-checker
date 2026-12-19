@@ -625,6 +625,15 @@ const server = http.createServer(async (req, res) => {
   try {
     const p = decodeURIComponent(req.url.split('?')[0]);
     if (p === '/desktop/status' && fromThisPc(req)) return send(res, 200, await desktopStatus());
+    // the app and the PC screen opened on this computer pair by themselves (the owner's code; nobody has to type it).
+    // Only a page of this program itself: from this computer, addressed as localhost (not a strange name that points
+    // here), and not asked by another web site.
+    if (p === '/desktop/pair' && fromThisPc(req)) {
+      const hosts = [`localhost:${PORT}`, `127.0.0.1:${PORT}`, `[::1]:${PORT}`];
+      const site = req.headers['sec-fetch-site'];
+      if (!hosts.includes(String(req.headers.host || '')) || (site && site !== 'same-origin') || req.headers.origin) return send(res, 403, { error: 'Only the app on this computer' });
+      return send(res, 200, { code: config.users[0].code });
+    }
     if (p === '/desktop/quit' && req.method === 'POST' && fromThisPc(req)) {
       // the app window was closed: close the library with this program, then end (works the same on Windows)
       send(res, 200, { ok: true }); stopStam(); setTimeout(() => process.exit(0), 200); return;

@@ -154,7 +154,7 @@ header { padding-left: 96px; }
 
 /* choosing the camera (PC with an external camera), scanner window, dropping a file */
 .cam-pick { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); max-width: 90%; background: rgba(0,0,0,.6); color: #fff; border: 1px solid #888; border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 14px; }
-.scan-card select { width: 100%; }
+.scan-card select { display: block; width: 100%; margin-top: 4px; font: inherit; font-size: 16px; padding: 10px; min-height: 44px; }
 body.drop-on #camera { outline: 4px dashed var(--primary); outline-offset: -8px; }
 #pcLink { display: flex; margin-bottom: 12px; }
 #pcLink[hidden] { display: none; }
@@ -532,6 +532,7 @@ body[data-screen="camera"] .cam-buttons { flex: none; flex-wrap: nowrap; gap: 4p
 /* 1.0.7 – the "סרוק" button and the scanner helper line */
 .cam-buttons .round.scan-pill { width: auto; padding: 0 clamp(8px, 3vw, 14px); border-radius: 24px; font-size: clamp(14px, 4vw, 16px); font-weight: 700; white-space: nowrap; }
 .scan-helper-line, .scan-line { display: inline-flex; align-items: center; gap: 6px; }
+.scan-info > div { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
 .scan-line { background: none; border: 0; padding: 0; min-height: 0; color: inherit; cursor: pointer; font: inherit; font-size: 13px; }
 #scanSetup p { margin: 4px 0; }
 

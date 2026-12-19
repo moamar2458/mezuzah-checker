@@ -30,8 +30,22 @@ async function api(path, opts = {}) {
   return res;
 }
 
+/** On this computer the code is filled in by itself (the PC program gives it only to its own pages). */
+async function pairHere() {
+  try {
+    const r = await fetch('/desktop/pair', { cache: 'no-store' });
+    if (!r.ok) return false;
+    const c = String((await r.json()).code || '');
+    if (!c || c === code) return false;
+    code = c; try { localStorage.setItem('pairCode', code); } catch { /* ignore */ }
+    return true;
+  } catch { return false; }
+}
 async function start() {
-  try { await api('/api/ping'); } catch { $('pair').hidden = false; $('ui').hidden = true; return; }
+  try { await api('/api/ping'); } catch {
+    if (await pairHere()) { start(); return; }
+    $('pair').hidden = false; $('ui').hidden = true; return;
+  }
   $('pair').hidden = true; $('ui').hidden = false;
   loadChecks();
   setInterval(loadChecks, 15000); // new checks from the phone appear by themselves

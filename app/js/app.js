@@ -26,7 +26,7 @@ import { FONT_SHAPES } from './fontshapes.js';
 import { suggestLevel, LEVELS } from './level.js';
 import { queueScanUpdate } from './sync.js';
 import { openImageFile, FileProblem } from './fileread.js';
-import { homography, findKlaf, textBlock } from './klaf.js';
+import { homography, findKlaf, textBlock, scanKlafRect } from './klaf.js';
 import { readPixels, pixelMode, pixelHelp } from './pixels.js';
 import { aiStatus, learnFromWords as aiLearn, workQueue, getRules, deleteRule, pendingCount, rulesFor, styleRules, viewPng, aiWarm } from './ai-local.js';
 import { checkShape, joinCheck } from './ai-features.js';
@@ -114,6 +114,7 @@ function goBack() {
   if (box) { $(BOX_CLOSE[box.id]).click(); if (!box.hidden) box.hidden = true; syncGuard(); return; }
   if (curScreen() === 'home') return;
   if (curScreen() === 'settings' && setGrp) { openGrp(null); return; }
+  if (curScreen() === 'retake' && lastInput) { backToFrame(); return; } // the same picture with its frame again
   show(stack.pop() || 'home', false);
 }
 // ---------- the bottom buttons row (בדיקה · עבודות · לקוחות · עוד) ----------
@@ -143,6 +144,7 @@ function openGrp(g, scroll = true) {
   for (const d of document.querySelectorAll('#settings .set-grp')) d.hidden = d.dataset.grp !== setGrp;
   if (curScreen() !== 'settings') return;
   $('title').textContent = setGrp ? T(...GRP_NAMES[setGrp]) : TITLES.settings;
+  if (setGrp === 'pc') showScanInfo();
   if (scroll) window.scrollTo(0, 0);
 }
 $('moreMenu').addEventListener('click', (e) => { const b = e.target.closest('[data-grp]'); if (b) { openGrp(b.dataset.grp); syncGuard(); } });
@@ -203,6 +205,9 @@ async function init() {
     // the PC screen and this app share the pairing code, so a check made on the PC goes straight into the PC program
     const s = await getSettings();
     let code = ''; try { code = localStorage.getItem('pairCode') || ''; } catch { /* private mode */ }
+    if (!s.code && !code) { // the PC program gives the code to its own pages: nobody has to type it on this computer
+      try { const r = await fetch('desktop/pair', { cache: 'no-store' }); if (r.ok) { code = String((await r.json()).code || ''); if (code) localStorage.setItem('pairCode', code); } } catch { /* an older PC program */ }
+    }
     if (!s.code && code) await saveSettings({ code, url: '' });
   }
   setts = { ...SETT_DEFAULT, ...((await db.get('setts')) || {}) };
@@ -704,26 +709,37 @@ function updatePageBar() {
  * A scan (or a saved scan) shows the whole scanner glass: cut away the white around the klaf,
  * so the letters keep their full detail. Photos without a white border stay as they are.
  */
-async function cropToKlaf(img) {
-  // the klaf's four corners (the same finder as the check: it also finds a klaf under a glass plate)
+async function cropToKlaf(img, opt = {}) {
   const W = img.width, H = img.height, k = Math.min(1, 1400 / Math.max(W, H));
   const sw = Math.max(1, Math.round(W * k)), sh = Math.max(1, Math.round(H * k));
   const sc = document.createElement('canvas'); sc.width = sw; sc.height = sh;
   const sx = sc.getContext('2d', { willReadFrequently: true }); sx.drawImage(img, 0, 0, sw, sh);
-  const f = findKlaf(await readPixels(sx, 0, 0, sw, sh), sw, sh);
-  if (f && !f.full && f.cover > 0.04 && f.cover < 0.95) {
-    // a scan is flat: turn by the angle of the klaf's edges and cut out its rectangle
-    const q = f.quad.map(([x, y]) => [x / k, y / k]);
-    const ang = (Math.atan2(q[1][1] - q[0][1], q[1][0] - q[0][0]) + Math.atan2(q[2][1] - q[3][1], q[2][0] - q[3][0])) / 2;
-    const cw = (Math.hypot(q[1][0] - q[0][0], q[1][1] - q[0][1]) + Math.hypot(q[2][0] - q[3][0], q[2][1] - q[3][1])) / 2;
-    const ch = (Math.hypot(q[3][0] - q[0][0], q[3][1] - q[0][1]) + Math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1])) / 2;
-    const cx = q.reduce((s2, p2) => s2 + p2[0], 0) / 4, cy = q.reduce((s2, p2) => s2 + p2[1], 0) / 4;
-    const out = document.createElement('canvas'); out.width = Math.round(cw); out.height = Math.round(ch);
+  const d = await readPixels(sx, 0, 0, sw, sh);
+  // a scan is flat: turn the klaf straight and cut out its rectangle
+  const cut = (cx, cy, cw, ch, ang) => {
+    const out = document.createElement('canvas'); out.width = Math.max(1, Math.round(cw)); out.height = Math.max(1, Math.round(ch));
     const o = out.getContext('2d'); o.fillStyle = '#fff'; o.fillRect(0, 0, out.width, out.height);
     o.imageSmoothingQuality = 'high';
     o.translate(out.width / 2, out.height / 2); o.rotate(-ang); o.translate(-cx, -cy);
     o.drawImage(img, 0, 0);
     return out;
+  };
+  // from the scanner (its dpi is known): the angle of the lines of writing, and the klaf's edges around them.
+  // This finds also a klaf lying crooked under a glass plate, where the klaf's own edge is hard to see.
+  if (opt.dpi) {
+    const r = scanKlafRect(d, sw, sh, (opt.dpi / 25.4) * k);
+    if (r) { lap(`scan rect ${(r.angle * 180 / Math.PI).toFixed(1)}° ${JSON.stringify(r.edges)}`); return cut(r.cx / k, r.cy / k, r.w / k, r.h / k, r.angle); }
+  }
+  // the klaf's four corners (the same finder as the check). Only a true rectangle is used: a scan is flat, and a
+  // crooked four-sided shape means part of the edge was not found (it would cut off the ends of lines).
+  const f = findKlaf(d, sw, sh);
+  if (f && !f.full && f.cover > 0.04 && f.cover < 0.95 && rectLike(f.quad)) {
+    const q = f.quad.map(([x, y]) => [x / k, y / k]);
+    const ang = (Math.atan2(q[1][1] - q[0][1], q[1][0] - q[0][0]) + Math.atan2(q[2][1] - q[3][1], q[2][0] - q[3][0])) / 2;
+    const cw = (Math.hypot(q[1][0] - q[0][0], q[1][1] - q[0][1]) + Math.hypot(q[2][0] - q[3][0], q[2][1] - q[3][1])) / 2;
+    const ch = (Math.hypot(q[3][0] - q[0][0], q[3][1] - q[0][1]) + Math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1])) / 2;
+    const cx = q.reduce((s2, p2) => s2 + p2[0], 0) / 4, cy = q.reduce((s2, p2) => s2 + p2[1], 0) / 4;
+    return cut(cx, cy, cw, ch, ang);
   }
   const box = await klafBoxOf(img);
   if (!box) return img;
@@ -731,6 +747,19 @@ async function cropToKlaf(img) {
   const out = document.createElement('canvas'); out.width = Math.round(X1 - X0); out.height = Math.round(Y1 - Y0);
   out.getContext('2d').drawImage(img, X0, Y0, X1 - X0, Y1 - Y0, 0, 0, out.width, out.height);
   return out;
+}
+/** Four corners that make a rectangle: opposite sides of about the same length, every corner near a right angle. */
+function rectLike(q) {
+  const len = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const t = len(q[0], q[1]), b = len(q[3], q[2]), l = len(q[0], q[3]), r = len(q[1], q[2]);
+  if (Math.min(t, b) / Math.max(t, b) < 0.92 || Math.min(l, r) / Math.max(l, r) < 0.92) return false;
+  for (let i = 0; i < 4; i++) {
+    const p = q[(i + 3) % 4], c = q[i], n = q[(i + 1) % 4];
+    const ax = p[0] - c[0], ay = p[1] - c[1], bx = n[0] - c[0], by = n[1] - c[1];
+    const cos = (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by) || 1);
+    if (Math.abs(cos) > 0.1) return false; // more than about 6° from a right angle
+  }
+  return true;
 }
 /**
  * Where the klaf lies on a scan of the scanner glass: { x0, y0, x1, y1 } as parts of the picture (0..1), with a small
@@ -832,6 +861,28 @@ async function showScanHelper(route) {
     : route ? `<span class="ai-dot"></span>${T('Scanning through the PC program', 'סורק דרך תוכנת המחשב')}`
       : `<span class="ai-dot off"></span>${T('Scanner helper not connected', 'עוזר הסורק לא מחובר')}`;
 }
+/** More → The PC, the scanner and Qwen: is the scanner there, its name, and is it reached by the USB cable or Wi-Fi. */
+let scanInfoRun = 0;
+async function showScanInfo(fresh = false) {
+  const el = $('scanInfo'), my = ++scanInfoRun;
+  const line = (ok, text, name = '') => {
+    const d = document.createElement('div'); d.innerHTML = `<span class="ai-dot${ok ? '' : ' off'}"></span><span><bdi></bdi><span></span></span>`;
+    d.querySelector('bdi').textContent = name; d.lastChild.lastChild.textContent = name && text ? ` · ${text}` : text; return d;
+  };
+  el.replaceChildren(line(false, T('Looking for the scanner… (up to a minute)', 'מחפש את הסורק… (עד דקה)')));
+  const route = await scanRoute(true);
+  if (my !== scanInfoRun) return;
+  if (!route) { el.replaceChildren(line(false, T('The scanner helper is not connected. It is installed with the one installer below.', 'עוזר הסורק לא מחובר. הוא מותקן בהתקנה האחת שלמטה.'))); return; }
+  const how = route.kind === 'pc' ? T('Scanning through the PC program.', 'הסריקה עוברת דרך תוכנת המחשב.') : route.sane === false ? T('Scanner helper connected, but SANE is missing – run the installer again.', 'עוזר הסורק מחובר, אבל SANE חסר – הפעל שוב את המתקין.') : T('Scanner helper connected.', 'עוזר הסורק מחובר.');
+  try {
+    const r = await (await route.req(`/scanners${fresh ? '?fresh=1' : ''}`, { timeout: 90000 })).json();
+    if (my !== scanInfoRun) return;
+    if (!r.ok) throw new Error(r.error || '');
+    const rows = r.list.map((d) => line(true, d.via === 'usb' ? T('by the USB cable', 'בכבל USB') : d.via === 'wifi' ? T('over Wi-Fi', 'ב־Wi-Fi') : '', String(d.name || d.id).replace(/\s*\(USB\)\s*$/, '')));
+    el.replaceChildren(...(rows.length ? rows : [line(false, T('No scanner was found. Check that it is on, and connected by USB or on the same Wi-Fi.', 'לא נמצא סורק. בדוק שהוא דלוק, ומחובר ב־USB או באותה רשת Wi-Fi.'))]), line(route.sane !== false, how));
+  } catch (e) { if (my === scanInfoRun) el.replaceChildren(line(false, `${how} ${T('The scanners could not be listed: ', 'לא ניתן היה למצוא סורקים: ')}${e.message}`)); }
+}
+$('scanInfoAgain').onclick = () => showScanInfo(true);
 async function openScanner() {
   $('scanBox').hidden = false; $('scanMsg').textContent = '';
   $('scanDpi').value = String((await db.get('scanDpi')) || 600);
@@ -895,8 +946,8 @@ $('scanGo').onclick = async () => {
     lap(`scanned in ${Date.now() - t0} ms`);
     $('scanBox').hidden = true; $('scanMsg').textContent = '';
     stopCamera();
-    state.rawScan = img; // kept as it came from the scanner, so the klaf can be cut out of it again later
-    process(await cropToKlaf(img));
+    state.rawScan = img; state.rawDpi = dpi; // kept as it came from the scanner, so the klaf can be cut out of it again later
+    process(await cropToKlaf(img, { dpi }));
   } catch (e) { $('scanMsg').textContent = T('Scanning failed: ', 'הסריקה נכשלה: ') + e.message; }
   finally { $('scanGo').disabled = false; clearInterval(animT); $('scanAnim').hidden = true; }
 };
@@ -936,9 +987,12 @@ const runJob = (msg, transfer) => new Promise((resolve, reject) => { const id = 
 // a stopwatch of the steps of the last check (for measuring speed; window.__timing)
 const lap = (name) => { try { (window.__timing = window.__timing || []).push([name, Math.round(performance.now())]); } catch { /* ignore */ } };
 const ZOOM_MAX_PIXELS = 30e6; // a bigger picture (a whole scanner glass at 1200 dpi: 143 million) comes out black on a weak graphics card
+let lastInput = null; // the last picture checked (and the scan it was cut from): "back" on the retake page shows its frame again
 async function process(img) {
   if (parts.on && !parts.joined) { addPart(img); return; }
   const raw = state.rawScan || null; state.rawScan = null; // the scan as it came from the scanner (only for a scan)
+  const fromScan = !!raw;
+  lastInput = { img, raw, dpi: state.rawDpi || 0 }; state.rawDpi = 0;
   try { window.__timing = []; } catch { /* ignore */ }
   lap('start');
   show('busy', false);
@@ -968,9 +1022,9 @@ async function process(img) {
   // (with the "blurry part" look switched on, that look comes first: the sofer is waiting for it on the frame page)
   let early = setts.parts ? null : startEarly();
   // the photo first, with the green frame: the sofer moves it if it is wrong (and sees a blurry or dark part)
-  const quad = await chooseFrame(img, w, h, { found, lines: (q) => { const p = lines(q); if (!early) early = startEarly(); return p; } });
+  const quad = await chooseFrame(img, w, h, { found, scan: fromScan, lines: (q) => { const p = lines(q); if (!early) early = startEarly(); return p; } });
   if (quad === 'back') { forget(); return; }
-  if (!quad) { forget(); startCapture(state.mode, true); return; }
+  if (!quad) { forget(); retakeAgain(fromScan); return; }
   show('busy', false);
   lap('frame chosen');
   let res;
@@ -993,8 +1047,9 @@ async function process(img) {
     const zx = z.getContext('2d'); zx.imageSmoothingQuality = 'high'; zx.drawImage(img, 0, 0, z.width, z.height);
     res.src = { img: z, scale: scale / f, w, h };
   }
+  if (fromScan) scanNotes(res, lastInput.dpi); // the notes speak of the scanner, not of a phone
   // not good enough to check (too blurry, too dark, no klaf, far too many unclear places): say so, save nothing
-  if (res.retake) { showRetake(res); return; }
+  if (res.retake) { showRetake(res, fromScan); return; }
   sortIssues(res.issues || [], (res.quality && res.quality.letterHeightPx) || 40);
   await addRuleNotes(res.issues || []);
   drawReport(res);
@@ -1005,7 +1060,7 @@ async function process(img) {
     if (sp.bad) {
       res.quality = res.quality || { warnings: [] }; res.quality.warnings = res.quality.warnings || [];
       const many = sp.bad >= Math.max(8, Math.round((res.stats ? res.stats.expected : 713) * 0.012));
-      if (many) res.quality.warnings.unshift({ kind: 'badcut', note: T(`${sp.bad} pieces look like the bad cuts / unclear pictures you marked before. Part of the photo is probably not clear (blur, shadow, glare or a fold). It is better to take the photo again.`, `${sp.bad} חלקים נראים כמו החיתוכים השגויים / התמונות הלא ברורות שסימנת בעבר. כנראה חלק מהתמונה לא ברור (טשטוש, צל, בוהק או קפל). עדיף לצלם שוב.`) });
+      if (many) res.quality.warnings.unshift({ kind: 'badcut', note: T(`${sp.bad} pieces look like the bad cuts / unclear pictures you marked before. Part of the ${fromScan ? 'scan' : 'photo'} is probably not clear (blur, shadow, glare or a fold). It is better to ${fromScan ? 'scan it' : 'take the photo'} again.`, `${sp.bad} חלקים נראים כמו החיתוכים השגויים / התמונות הלא ברורות שסימנת בעבר. כנראה חלק ${fromScan ? 'מהסריקה' : 'מהתמונה'} לא ברור (טשטוש, צל, בוהק או קפל). עדיף ${fromScan ? 'לסרוק' : 'לצלם'} שוב.`) });
       else res.quality.warnings.push({ kind: 'badcut-few', note: T(`${sp.bad} pieces looked like bad cuts you marked before, so they were not added to "letters to check".`, `${sp.bad} חלקים נראו כמו חיתוכים שגויים שסימנת בעבר, ולכן לא נוספו ל"אותיות לבדיקה".`) });
     }
   }
@@ -2036,16 +2091,59 @@ document.addEventListener('keydown', (e) => {
 });
 window.addEventListener('resize', () => { if (!$('spotBox').hidden) drawSpot(); });
 
-function showRetake(res) {
+let retakeScan = false;
+function showRetake(res, scan = false) {
   show('retake', false);
   updatePageBar();
   stack.length = 0; stack.push('home'); saveNav();
+  retakeScan = scan;
   const w = (res.quality && res.quality.warnings && res.quality.warnings[0]) || {};
-  $('retakeMsg').textContent = `📷 ${w.note || T('Please take the photo again.', 'נא לצלם שוב.')}`;
+  $('retakeMsg').textContent = scan ? `🖨 ${w.note || T('Please scan again.', 'נא לסרוק שוב.')}` : `📷 ${w.note || T('Please take the photo again.', 'נא לצלם שוב.')}`;
+  $('retakeTips').textContent = scan
+    ? T('Nothing in this scan was checked or saved. Tips: the klaf flat on the glass with the writing facing down, the lid closed (or a white sheet over it). You can also go back to the frame and drag its corners to the corners of the klaf.', 'לא נבדק דבר בסריקה הזאת, וגם לא נשמר. טיפים: הקלף שטוח על הזכוכית והכתב פונה למטה, המכסה סגור (או דף לבן מעליו). אפשר גם לחזור למסגרת ולגרור את פינותיה לפינות הקלף.')
+    : T('Nothing in this photo was checked or saved. Tips: klaf flat on a dark plain cloth, even light without glare, the phone straight above it, and the green frame around the klaf only.', 'לא נבדק דבר בתמונה הזאת, וגם לא נשמר. טיפים: קלף שטוח על בד כהה וחלק, אור אחיד בלי ברק, הטלפון ישר מעל הקלף, והמסגרת הירוקה סביב הקלף בלבד.');
+  $('retakeGo').textContent = scan ? T('🖨 Scan again', '🖨 סרוק שוב') : T('📷 Take the photo again', '📷 צלם שוב');
+  $('retakeFrame').hidden = !lastInput;
   const cv = $('retakeCanvas'); cv.width = res.w; cv.height = res.h;
   cv.getContext('2d').putImageData(new ImageData(res.rgba, res.w, res.h), 0, 0);
 }
-$('retakeGo').onclick = () => startCapture(state.mode, true);
+$('retakeGo').onclick = () => retakeAgain(retakeScan);
+$('retakeFrame').onclick = () => backToFrame();
+/** The same picture again, on the frame page (the sofer can drag the frame's corners to the klaf). */
+function backToFrame() {
+  const l = lastInput;
+  if (!l) { show('home', false); return; }
+  state.rawScan = l.raw; state.rawDpi = l.dpi;
+  process(l.img);
+}
+/** "Again": the camera – or, after a scan, the scanner window again (the klaf is still on the glass). */
+async function retakeAgain(scan) {
+  if (!scan) { startCapture(state.mode, true); return; }
+  if (state.mode === 'check') show('kind', false);
+  else await startCapture(state.mode, true);
+  openScanner();
+}
+/** The notes of a scan speak of the scanner: the phone notes (hold it still, add light, come closer) do not fit. */
+function scanNotes(res, dpi) {
+  const ws = res.quality && res.quality.warnings;
+  if (!ws) return;
+  const nums = (t) => (String(t || '').match(/\d+/g) || []).map(Number);
+  const say = {
+    dark: () => T('The scan is too dark. Close the scanner lid (or put a white sheet over the klaf) and scan again.', 'הסריקה חשוכה מדי. סגור את מכסה הסורק (או שים דף לבן מעל הקלף) וסרוק שוב.'),
+    blur: () => T('The scan is too blurry to check. Lay the klaf flat against the glass, do not move the scanner while it scans, and scan again (600 dpi).', 'הסריקה מטושטשת מדי לבדיקה. הצמד את הקלף לזכוכית, אל תזיז את הסורק בזמן הסריקה, וסרוק שוב (600 dpi).'),
+    turn: (w) => { const d = (String(w.note).match(/\d+(\.\d+)?/) || ['0'])[0]; return T(`The klaf lay turned ${d}° on the glass. It was straightened.`, `הקלף היה מסובב ${d}° על הזכוכית. הוא יושר.`); },
+    tilt: () => T('The letters are bigger on one side: maybe the klaf is not flat against the glass. Press it flat and scan again.', 'האותיות גדולות יותר בצד אחד: אולי הקלף לא צמוד לזכוכית. הצמד אותו וסרוק שוב.'),
+    small: () => T('The letters are small in the scan. Scan at 600 dpi.', 'האותיות קטנות בסריקה. סרוק ב־600 dpi.'),
+    notext: () => T('No klaf or letters were found in the scan. Check that the klaf is on the glass with the writing facing down, and scan again.', 'לא נמצאו קלף או אותיות בסריקה. בדוק שהקלף על הזכוכית והכתב פונה למטה, וסרוק שוב.'),
+    noklaf: () => T('The klaf was not found in the scan. Check that the whole klaf is on the glass with the writing facing down and scan again – or go back to the frame and drag its corners to the corners of the klaf.', 'הקלף לא נמצא בסריקה. בדוק שכל הקלף על הזכוכית והכתב פונה למטה וסרוק שוב – או חזור למסגרת וגרור את פינותיה לפינות הקלף.'),
+    lowres: () => (dpi && dpi < 600
+      ? T('Some strokes are too thin in this scan to check for cracks. Scan at 600 dpi.', 'חלק מהקווים דקים מדי בסריקה הזאת לבדיקת סדקים. סרוק ב־600 dpi.')
+      : T('Some strokes are too thin to check for cracks by themselves. Look at them in the big zoom.', 'חלק מהקווים דקים מדי לבדיקת סדקים אוטומטית. הסתכל עליהם בהגדלה.')),
+    notfound: (w) => { const [a, b] = nums(w.note); return T(`Only ${a} of ${b} letters could be read. Check that the whole klaf is on the glass, flat against it, and scan again – or go back to the frame and drag its corners to the klaf.`, `רק ${a} מתוך ${b} אותיות נקראו. בדוק שכל הקלף על הזכוכית וצמוד אליה, וסרוק שוב – או חזור למסגרת וגרור את פינותיה לקלף.`); },
+    unclear: (w) => { const [n] = nums(w.note); return T(`The scan gave ${n} unclear places – too many to be real. Check that the klaf is flat against the glass and that only the klaf is inside the frame, and scan again.`, `הסריקה נתנה ${n} מקומות לא ברורים – יותר מדי מכדי שיהיו אמיתיים. בדוק שהקלף צמוד לזכוכית ושרק הקלף בתוך המסגרת, וסרוק שוב.`); },
+  };
+  for (const w of ws) if (say[w.kind]) w.note = say[w.kind](w);
+}
 
 function showLearned(res, learned) {
   show('learned', false);
@@ -3119,6 +3217,7 @@ function chooseFrame(img, w, h, opt = {}) {
     frameLeave = () => done('back'); // the sofer pressed "back" on the frame page: nothing is checked
     $('frameGo').onclick = () => done(isWhole() ? { whole: true } : quad.map((p) => [...p]));
     $('frameRetake').onclick = () => done(null);
+    $('frameRetake').textContent = opt.scan ? T('🖨 Scan again', '🖨 סרוק שוב') : T('📷 Retake', '📷 צלם שוב');
     $('frameReset').onclick = () => { quad = (found || whole).map((p) => [...p]); draw(); runParts(); };
     $('frameWhole').onclick = () => { quad = whole.map((p) => [...p]); draw(); runParts(); };
     $('frameReset').hidden = !found;
@@ -3134,8 +3233,8 @@ function chooseFrame(img, w, h, opt = {}) {
       if (!info.weak.length) { box.textContent = `✓ ${T('Every part of the photo looks sharp and bright enough.', 'כל חלקי התמונה נראים חדים ומוארים מספיק.')}`; return; }
       const say = (x) => (x.from === x.to ? T(`line ${x.from} looks ${x.why === 'dark' ? 'dark' : 'blurry'}`, `שורה ${x.from} ${x.why === 'dark' ? 'חשוכה' : 'מטושטשת'}`) : T(`lines ${x.from}–${x.to} look ${x.why === 'dark' ? 'dark' : 'blurry'}`, `שורות ${x.from}–${x.to} ${x.why === 'dark' ? 'חשוכות' : 'מטושטשות'}`));
       box.className = 'note warn';
-      box.innerHTML = `<b></b><div class="small">${T('Photograph this part again (or the whole klaf) – or press "It\'s okay" to go on.', 'צלם שוב את החלק הזה (או את כל הקלף) – או לחץ "זה בסדר" כדי להמשיך.')}</div><div class="ai small"></div>
-        <div class="row"><button type="button" class="primary ok">✓ ${T('It\'s okay, continue', 'זה בסדר, המשך')}</button><button type="button" class="again">📷 ${T('Retake', 'צלם שוב')}</button></div>`;
+      box.innerHTML = `<b></b><div class="small">${opt.scan ? T('Scan the klaf again – or press "It\'s okay" to go on.', 'סרוק שוב את הקלף – או לחץ "זה בסדר" כדי להמשיך.') : T('Photograph this part again (or the whole klaf) – or press "It\'s okay" to go on.', 'צלם שוב את החלק הזה (או את כל הקלף) – או לחץ "זה בסדר" כדי להמשיך.')}</div><div class="ai small"></div>
+        <div class="row"><button type="button" class="primary ok">✓ ${T('It\'s okay, continue', 'זה בסדר, המשך')}</button><button type="button" class="again">${opt.scan ? `🖨 ${T('Scan again', 'סרוק שוב')}` : `📷 ${T('Retake', 'צלם שוב')}`}</button></div>`;
       box.querySelector('b').textContent = `⚠ ${info.weak.map(say).join(' · ')}`;
       box.querySelector('.ok').onclick = () => $('frameGo').click();
       box.querySelector('.again').onclick = () => $('frameRetake').click();

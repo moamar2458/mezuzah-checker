@@ -1,5 +1,6 @@
 // Finding the klaf in a photo (like a document scanner) and cutting it out straight.
 // Everything outside the klaf (cloth, case, table) is never checked.
+import { estimateSkew } from './imageproc.js';
 
 /** A small grey copy of the picture (longest side = side). */
 function smallGray(rgba, w, h, side) {
@@ -464,4 +465,110 @@ export function textBlock(rgba, w, h, pxPerMm) {
     if (!best || cnt > best.cnt) best = { cnt, x0: bx0 * cell, y0: by0 * cell, x1: Math.min(w, (bx1 + 1) * cell), y1: Math.min(h, (by1 + 1) * cell) };
   }
   return best && { x0: best.x0, y0: best.y0, x1: best.x1, y1: best.y1 };
+}
+
+/** Ink: pixels clearly darker than the klaf right around them (a square of radius r). Returns a 0/1 mask. */
+function inkMask(g, w, h, r) {
+  const W1 = w + 1, sum = new Float64Array(W1 * (h + 1));
+  for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += g[y * w + x]; sum[(y + 1) * W1 + x + 1] = sum[y * W1 + x + 1] + row; } }
+  const m = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
+      const mean = (sum[y1 * W1 + x1] - sum[y0 * W1 + x1] - sum[y1 * W1 + x0] + sum[y0 * W1 + x0]) / ((y1 - y0) * (x1 - x0));
+      const v = g[y * w + x];
+      if (v < mean * 0.78 && mean - v > 22) m[y * w + x] = 1;
+    }
+  }
+  return m;
+}
+
+/** The run of a profile that holds the most (parts above `min`, joined over gaps up to `gap`): [first, last] or null. */
+function mainRun(prof, min, gap) {
+  let best = null, cur = null;
+  for (let i = 0; i <= prof.length; i++) {
+    const on = i < prof.length && prof[i] > min;
+    if (on) {
+      if (cur && i - cur.b - 1 <= gap) { cur.b = i; cur.sum += prof[i]; } else { if (cur && (!best || cur.sum > best.sum)) best = cur; cur = { a: i, b: i, sum: prof[i] }; }
+    }
+  }
+  if (cur && (!best || cur.sum > best.sum)) best = cur;
+  return best && [best.a, best.b];
+}
+
+/**
+ * A scan: where the klaf lies on it, as a turned rectangle – also when it lies crooked on the glass, and under a glass
+ * plate, where its edge is too faint for findKlaf. The lines of writing give the angle (they run along the klaf's
+ * edges); from the block of writing outward, the klaf's edge is where the brightness changes (the glass plate, the lid,
+ * or the shadow of the edge). When no edge is seen, a wide margin is kept – a letter is never cut off.
+ * rgba: the scan (w × h; a copy of about 1400 pixels is enough); pxPerMm: its pixels per millimetre.
+ * Returns { angle (radians, as estimateSkew), cx, cy, w, h, edges } in its pixels, or null when there is no writing.
+ */
+export function scanKlafRect(rgba, w, h, pxPerMm) {
+  const n = w * h, g = new Float32Array(n);
+  for (let i = 0; i < n; i++) g[i] = rgba[i * 4] * 0.299 + rgba[i * 4 + 1] * 0.587 + rgba[i * 4 + 2] * 0.114;
+  const tb = textBlock(rgba, w, h, pxPerMm);
+  if (!tb) return null;
+  const ink = inkMask(g, w, h, Math.max(2, Math.round(1.5 * pxPerMm)));
+  // the angle of the lines: only the ink of the block of writing (not the edge of the glass or of the lid)
+  const pad = Math.round(3 * pxPerMm);
+  const bx0 = Math.max(0, tb.x0 - pad), by0 = Math.max(0, tb.y0 - pad), bx1 = Math.min(w, tb.x1 + pad), by1 = Math.min(h, tb.y1 + pad);
+  const m = new Uint8Array(n);
+  for (let y = by0; y < by1; y++) for (let x = bx0; x < bx1; x++) m[y * w + x] = ink[y * w + x];
+  const mm = { w, h, d: m };
+  let a = estimateSkew(mm, 30, 0.5);
+  a = estimateSkew(mm, 0.6, 0.1, a);
+  a = estimateSkew(mm, 0.12, 0.02, a);
+  const cs = Math.cos(a), sn = Math.sin(a), cx = w / 2, cy = h / 2;
+  // turned picture (u along the lines, v down the lines), big enough for all of the scan
+  const RW = Math.ceil(Math.abs(w * cs) + Math.abs(h * sn)) + 2, RH = Math.ceil(Math.abs(w * sn) + Math.abs(h * cs)) + 2;
+  const R = new Float32Array(RW * RH).fill(-1), RI = new Uint8Array(RW * RH);
+  for (let j = 0; j < RH; j++) {
+    const v = j - RH / 2;
+    for (let i = 0; i < RW; i++) {
+      const u = i - RW / 2;
+      const x = Math.round(cx + u * cs - v * sn), y = Math.round(cy + u * sn + v * cs);
+      if (x < 0 || y < 0 || x >= w || y >= h) continue;
+      R[j * RW + i] = g[y * w + x]; RI[j * RW + i] = m[y * w + x];
+    }
+  }
+  // the block of writing, now level: rows and columns with ink (gaps between lines and words are joined)
+  const rows = new Float32Array(RH), cols = new Float32Array(RW);
+  for (let j = 0; j < RH; j++) for (let i = 0; i < RW; i++) if (RI[j * RW + i]) { rows[j]++; cols[i]++; }
+  const rmax = Math.max(...rows), cmax = Math.max(...cols);
+  const gap = Math.round(6 * pxPerMm);
+  const rr = mainRun(rows, rmax * 0.05, gap), cc = mainRun(cols, cmax * 0.05, gap);
+  if (!rr || !cc) return null;
+  let [v0, v1] = rr, [u0, u1] = cc;
+  // the klaf's own brightness: inside the writing, most of it is klaf
+  const inside = [];
+  for (let j = v0; j <= v1; j += 2) for (let i = u0; i <= u1; i += 2) { const val = R[j * RW + i]; if (val >= 0) inside.push(val); }
+  inside.sort((p, q) => p - q);
+  const paper = inside[Math.floor(inside.length * 0.8)] || 0;
+  // from the writing outward: the first place where the brightness is no longer the klaf's (two lines in a row)
+  const far = Math.round(25 * pxPerMm), margin = Math.round(1 * pxPerMm), wide = Math.round(8 * pxPerMm);
+  const diff = Math.max(9, paper * 0.05);
+  const level = (vals) => { const ok = vals.filter((x) => x >= 0); if (ok.length < vals.length * 0.5) return null; ok.sort((p, q) => p - q); return ok[ok.length >> 1]; };
+  const lineAt = (side, k) => {
+    const out = [];
+    if (side === 'top' || side === 'bottom') { const a0 = u0 + Math.round((u1 - u0) * 0.1), a1 = u1 - Math.round((u1 - u0) * 0.1); for (let i = a0; i <= a1; i += 2) out.push(R[k * RW + i]); }
+    else { const a0 = v0 + Math.round((v1 - v0) * 0.1), a1 = v1 - Math.round((v1 - v0) * 0.1); for (let j = a0; j <= a1; j += 2) out.push(R[j * RW + k]); }
+    return level(out);
+  };
+  const edges = {};
+  const walk = (side, from, step, limit) => {
+    let run = 0;
+    for (let s = 1; s <= far; s++) {
+      const k = from + step * s;
+      if (k < 0 || k >= limit) { edges[side] = 'picture'; return from + step * (s - 1); }
+      const lv = lineAt(side, k);
+      if (lv === null) { edges[side] = 'picture'; return from + step * (s - 1); }
+      if (Math.abs(lv - paper) > diff) { if (++run >= 2) { edges[side] = 'found'; return k - step + step * margin; } } else run = 0;
+    }
+    edges[side] = 'margin'; return from + step * wide;
+  };
+  const top = walk('top', v0, -1, RH), bottom = walk('bottom', v1, 1, RH), left = walk('left', u0, -1, RW), right = walk('right', u1, 1, RW);
+  const uc = (left + right) / 2 - RW / 2, vc = (top + bottom) / 2 - RH / 2;
+  return { angle: a, cx: cx + uc * cs - vc * sn, cy: cy + uc * sn + vc * cs, w: right - left + 1, h: bottom - top + 1, edges, paper };
 }

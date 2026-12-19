@@ -82,7 +82,7 @@ export const HE_APP = {
   'Extra line (e.g. certification)': 'שורה נוספת (למשל הסמכה)',
   'Save business details': 'שמור פרטי עסק',
   'PC sync': 'סנכרון עם המחשב',
-  'Pairing code (shown in the PC program window)': 'קוד צימוד (מופיע בחלון התוכנה במחשב)',
+  'Pairing code (on the PC it is filled in by itself; on the phone, copy it from the app on the PC: More → The PC, the scanner and Qwen)': 'קוד צימוד (במחשב הוא נכנס לבד; בטלפון – העתק אותו מהאפליקציה במחשב: עוד ← המחשב, הסורק ו־Qwen)',
   'PC address': 'כתובת המחשב',
   '(leave empty when the app was opened from the PC)': '(השאר ריק אם האפליקציה נפתחה מהמחשב)',
   'Save & sync now': 'שמור וסנכרן עכשיו',
@@ -108,7 +108,7 @@ export const HE_APP = {
 export const HE_PC = {
   'Mezuzah Checker – PC': 'בודק מזוזות מחשב',
   'Enter the pairing code': 'הזן את קוד הצימוד',
-  'It is shown in the black PC program window.': 'הוא מופיע בחלון התוכנה השחור במחשב.',
+  'On this computer it is filled in by itself. On another computer: copy it from the app on this computer – More → The PC, the scanner and Qwen.': 'במחשב הזה הוא נכנס לבד. במחשב אחר: העתק אותו מהאפליקציה במחשב הזה – עוד ← המחשב, הסורק ו־Qwen.',
   'Pairing code': 'קוד צימוד',
   'Open': 'פתח',
   'Checks': 'בדיקות',
